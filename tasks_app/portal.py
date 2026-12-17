@@ -1,0 +1,46 @@
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from database import get_async_session
+from tasks_app import repository
+from users_app.dependencies import get_current_user
+from users_app.models import User
+
+TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+router = APIRouter(tags=["portal"])
+
+
+@router.get("/login", response_class=HTMLResponse)
+async def login_page(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(request, "login.html")
+
+
+@router.get("/register", response_class=HTMLResponse)
+async def register_page(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(request, "register.html")
+
+
+@router.get("/portal/tasks", response_class=HTMLResponse)
+async def tasks_page(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(request, "tasks.html")
+
+
+@router.get("/portal/tasks/items", response_class=HTMLResponse)
+async def tasks_items(
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+) -> HTMLResponse:
+    items, total = await repository.list_tasks(session, current_user.id)
+    return templates.TemplateResponse(
+        request,
+        "tasks_items.html",
+        {"tasks": items, "total": total},
+    )

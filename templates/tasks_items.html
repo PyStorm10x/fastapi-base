@@ -1,0 +1,13 @@
+{% if tasks %}
+  {% for task in tasks %}
+  <div class="task">
+    <strong>{{ task.title }}</strong>
+    <div class="status">Статус: {{ task.status.value }}</div>
+    {% if task.description %}<div>{{ task.description }}</div>{% endif %}
+    {% if task.due_at %}<div class="status">Срок: {{ task.due_at }}</div>{% endif %}
+  </div>
+  {% endfor %}
+  <p class="status">Всего: {{ total }}</p>
+{% else %}
+  <p class="status">Задач пока нет.</p>
+{% endif %}

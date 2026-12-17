@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Вход{% endblock %}
+{% block heading %}Вход{% endblock %}
+{% block content %}
+<form id="login-form">
+  <label>Email<br><input type="email" name="username" required></label><br>
+  <label>Пароль<br><input type="password" name="password" required></label><br>
+  <button type="submit">Войти</button>
+  <p id="message" class="error"></p>
+</form>
+<p>Нет аккаунта? <a href="/register">Регистрация</a></p>
+<script>
+document.getElementById("login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = new FormData(e.target);
+  const body = new URLSearchParams();
+  body.append("username", form.get("username"));
+  body.append("password", form.get("password"));
+  const resp = await fetch("/auth/login", { method: "POST", body });
+  if (!resp.ok) {
+    document.getElementById("message").textContent = "Неверный email или пароль";
+    return;
+  }
+  const data = await resp.json();
+  localStorage.setItem("access_token", data.access_token);
+  window.location.href = "/portal/tasks";
+});
+</script>
+{% endblock %}

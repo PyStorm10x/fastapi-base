@@ -1,0 +1,126 @@
+# Чек-лист деплоя на VPS
+
+## TL;DR
+
+Пошаговый чек-лист выката проекта «Голос → задача» на Linux VPS: DNS → VPS
+и Docker → `.env` → `acme.json` → `docker compose up -d --build` → проверка
+`/health` и сертификата → регистрация в портале → настройка MAX-бота →
+голосовое → задача → идемпотентность и изоляция → логи. Подробные объяснения
+— в [operations/deployment.md](operations/deployment.md).
+
+## 1. Подготовка
+
+- [ ] Linux VPS (Ubuntu/Debian) с Docker Engine и Docker Compose v2.
+- [ ] Открыты порты **80** и **443** (firewall / security group).
+- [ ] Домен и A-запись (и при необходимости `www`) указывают на IP VPS.
+      Проверка: `dig +short <DOMAIN>` → IP сервера.
+- [ ] Есть email для Let's Encrypt (`ACME_EMAIL`).
+- [ ] Получены `GIGACHAT_CREDENTIALS` (base64 `client_id:client_secret`) и
+      при необходимости `SALUTE_API_KEY`.
+
+## 2. Репозиторий и `.env`
+
+- [ ] `git clone <repo-url> /opt/voice-task && cd /opt/voice-task`.
+- [ ] `cp .env.example .env`.
+- [ ] В `.env` заполнено:
+  - [ ] `JWT_SECRET` — случайная строка ≥ 32 символов
+        (`python3 -c "import secrets; print(secrets.token_urlsafe(48))"`).
+  - [ ] `FERNET_KEY` — валидный ключ Fernet
+        (`python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`).
+  - [ ] `GIGACHAT_CREDENTIALS`, `GIGACHAT_SCOPE`.
+  - [ ] `STT_PROVIDER` (`gigaam` / `salutespeech` / `stub`), `SALUTE_API_KEY`
+        (опционально).
+  - [ ] `MAX_WEBHOOK_BASE_URL=https://<DOMAIN>`.
+  - [ ] `DOMAIN`, `ACME_EMAIL`.
+  - [ ] `POSTGRES_USER`, `POSTGRES_PASSWORD` (надёжный), `POSTGRES_DB`.
+- [ ] `chmod 600 .env`.
+- [ ] `.env` не в git: `git check-ignore -v .env` показывает `.env`.
+
+## 3. `acme.json`
+
+- [ ] `touch acme.json && chmod 600 acme.json` (права строго `600`).
+
+## 4. Запуск
+
+- [ ] `docker compose config` — без ошибок, переменные подставляются.
+- [ ] `docker compose up -d --build`.
+- [ ] `docker compose ps` — `postgres`, `redis` healthy; `api`, `arq-worker`,
+      `traefik` Up.
+- [ ] `docker compose logs api | tail -50` — нет
+      `ARQ pool is unavailable at startup`.
+
+## 5. Проверка после старта
+
+- [ ] `curl -k https://<DOMAIN>/health` → `{"status":"ok"}`.
+- [ ] `docker compose logs traefik | grep -i "certificate obtained"` —
+      сертификат получен (ошибки — см.
+      [operations/troubleshooting.md](operations/troubleshooting.md)).
+- [ ] `https://<DOMAIN>/register` открывается, регистрация проходит.
+- [ ] Вход через `/login` → открывается `/portal/tasks`.
+- [ ] `GET /settings/max` с Bearer-токеном отвечает
+      `{"max_bot_id": null, "is_active": false, "has_token": false}` (бот
+      ещё не настроен).
+
+## 6. Настройка MAX-бота
+
+- [ ] `PUT /settings/max` с `bot_token` и `webhook_secret` → `{"ok": true}`.
+- [ ] `GET /settings/max` → `"is_active": true`, `"has_token": true`;
+      токен и секрет в ответе не видны.
+- [ ] В MAX у бота зарегистрирован webhook
+      `https://<DOMAIN>/webhooks/max/<user_id>` (сделано автоматически
+      `set_webhook`).
+- [ ] Проверка негативного сценария: `POST /webhooks/max/<user_id>` без
+      заголовка `X-Max-Bot-Api-Secret` → `403 Missing secret`; с неверным
+      секретом → `403 Invalid secret`; для несуществующего `user_id` →
+      `404 Bot not found`.
+
+## 7. Голосовое → задача
+
+- [ ] Отправить боту в MAX голосовое («Позвонить Ивану завтра в 15:00»).
+- [ ] Бот ответил в MAX «Задача создана: …».
+- [ ] Задача появилась в портале `/portal/tasks` (или в `GET /tasks`).
+- [ ] В логах воркера видны стадии `stage=stt_done`, `stage=llm_done`,
+      `stage=reply_sent` (с одним `request_id`).
+- [ ] `redis-cli get 'voice:<max_message_id>'` → `{"status": "done", "task_id": ...}`
+      (если Redis доступен).
+
+## 8. Идемпотентность
+
+- [ ] Повторно отправить то же webhook-событие (или попросить MAX повторить
+      доставку) — вторая задача не создаётся; в логах
+      `stage=ignored reason=duplicate` (если задача уже есть) либо
+      `voice_messages` остаётся одна.
+- [ ] В БД нет дублей:
+      `SELECT voice_message_id, count(*) FROM tasks WHERE voice_message_id IS NOT NULL GROUP BY 1 HAVING count(*) > 1;`
+      → пусто.
+
+## 9. Изоляция пользователей
+
+- [ ] Зарегистрировать второго пользователя (B) и создать у него задачу.
+- [ ] Под пользователем A: `GET /tasks` не показывает задачу B;
+      `GET /tasks/<id_B>` → `404`.
+- [ ] `PATCH`/`DELETE` чужой задачи → `404`.
+
+## 10. Логи и мониторинг
+
+- [ ] Логи приложения — JSON (`timestamp`, `level`, `logger`, `event`,
+      `request_id`).
+- [ ] Поиск по `request_id` находит всю цепочку в `api` и `arq-worker`.
+- [ ] Нет секретов/транскриптов в логах:
+      `docker compose logs api arq-worker | grep -iE 'bot-token|hook-secret'`
+      → пусто.
+- [ ] Настроен бэкап PostgreSQL (см. [operations/backup.md](operations/backup.md)):
+      `pg_dump` по cron + сохранён `.env` (без `FERNET_KEY` бэкап БД
+      бесполезен для токенов).
+
+## Связанные документы
+
+- [operations/deployment.md](operations/deployment.md) — деплой подробно
+- [operations/security.md](operations/security.md) — секреты, HTTPS, Fernet, ротация
+- [operations/monitoring.md](operations/monitoring.md) — логи, `/health`, Redis
+- [operations/troubleshooting.md](operations/troubleshooting.md) — типовые проблемы
+- [operations/backup.md](operations/backup.md) — бэкап
+- [guides/how-max-bot-works.md](guides/how-max-bot-works.md)
+- [guides/how-idempotency-works.md](guides/how-idempotency-works.md)
+- [guides/how-multitenancy-works.md](guides/how-multitenancy-works.md)
+- [index.md](index.md)

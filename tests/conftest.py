@@ -1,13 +1,91 @@
+import os
+
 import pytest
-
+from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool, StaticPool
 
+import max_integration.models  # noqa: F401
+import settings_app.models  # noqa: F401
+import tasks_app.models  # noqa: F401
+import users_app.models  # noqa: F401
+from config import settings
+from database import get_async_session
 from main import app
+from shared import Base
+
+# TEST_DB_URL задаётся в CI (PostgreSQL); локально — SQLite in-memory.
+TEST_DB_URL = os.getenv("TEST_DB_URL")
+IS_POSTGRES = bool(TEST_DB_URL and TEST_DB_URL.startswith("postgresql"))
+
+_pg_engine = None
+
+
+async def _get_pg_engine():
+    """Один engine на сессию тестов: схема создаётся один раз,
+    между тестами таблицы очищаются через TRUNCATE ... CASCADE."""
+    global _pg_engine
+    if _pg_engine is None:
+        engine = create_async_engine(TEST_DB_URL, poolclass=NullPool)
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+            await conn.run_sync(Base.metadata.create_all)
+        _pg_engine = engine
+    return _pg_engine
+
+
+@pytest.fixture(autouse=True)
+def test_fernet_key(monkeypatch):
+    """Тесты не полагаются на .env: подставляем свежий валидный ключ."""
+    monkeypatch.setattr(settings, "fernet_key", Fernet.generate_key().decode())
 
 
 @pytest.fixture
-async def client():
-    transport = ASGITransport(app=app)
+async def db_engine():
+    if IS_POSTGRES:
+        engine = await _get_pg_engine()
+        yield engine
+        table_names = ", ".join(
+            f'"{table.name}"' for table in Base.metadata.sorted_tables
+        )
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    f"TRUNCATE TABLE {table_names} "
+                    "RESTART IDENTITY CASCADE"
+                )
+            )
+        return
 
-    async with AsyncClient(transport=transport, base_url="http://test") as c:
-        yield c
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    try:
+        yield engine
+    finally:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+        await engine.dispose()
+
+
+@pytest.fixture
+async def client(db_engine):
+    session_factory = async_sessionmaker(db_engine, expire_on_commit=False)
+
+    async def override_get_async_session():
+        async with session_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_async_session] = override_get_async_session
+    transport = ASGITransport(app=app)
+    try:
+        async with AsyncClient(transport=transport, base_url="http://test") as c:
+            yield c
+    finally:
+        app.dependency_overrides.clear()

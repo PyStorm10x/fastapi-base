@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Задачи{% endblock %}
+{% block heading %}Мои задачи{% endblock %}
+{% block content %}
+<form id="task-form">
+  <label>Название<br><input type="text" name="title" required maxlength="500"></label><br>
+  <label>Описание<br><textarea name="description"></textarea></label><br>
+  <button type="submit">Добавить задачу</button>
+</form>
+
+<h2>Список</h2>
+<div id="task-list"
+     hx-get="/portal/tasks/items"
+     hx-trigger="load, task-changed from:body, every 5s"
+     hx-swap="innerHTML">
+  Загрузка...
+</div>
+
+<script>
+const token = localStorage.getItem("access_token");
+if (!token) { window.location.href = "/login"; }
+
+document.body.addEventListener("htmx:configRequest", (e) => {
+  e.detail.headers["Authorization"] = "Bearer " + localStorage.getItem("access_token");
+});
+
+document.getElementById("task-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = new FormData(e.target);
+  const resp = await fetch("/tasks", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer " + localStorage.getItem("access_token"),
+    },
+    body: JSON.stringify({
+      title: form.get("title"),
+      description: form.get("description") || null,
+      source: "text",
+    }),
+  });
+  if (resp.ok) {
+    e.target.reset();
+    document.body.dispatchEvent(new Event("task-changed"));
+  }
+});
+</script>
+{% endblock %}

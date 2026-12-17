@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>{% block title %}Голос → задача{% endblock %}</title>
+  <script src="https://unpkg.com/htmx.org@1.9.12"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+    input, button, textarea { font: inherit; padding: .4rem; margin: .25rem 0; }
+    .task { border: 1px solid #ddd; border-radius: 6px; padding: .6rem; margin: .5rem 0; }
+    .status { font-size: .85em; color: #555; }
+    .error { color: #b00020; }
+  </style>
+</head>
+<body>
+  <h1>{% block heading %}Голос → задача{% endblock %}</h1>
+  {% block content %}{% endblock %}
+</body>
+</html>

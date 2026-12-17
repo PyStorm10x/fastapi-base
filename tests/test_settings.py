@@ -1,0 +1,202 @@
+import pytest
+
+from max_integration.client import (
+    MaxAPIUnavailable,
+    MaxAuthError,
+    get_max_client,
+)
+from services.crypto import decrypt, encrypt
+from settings_app.models import MaxBot
+
+
+class FakeMaxClient:
+    def __init__(self) -> None:
+        self.get_me_calls: list[str] = []
+        self.set_webhook_calls: list[tuple[str, str, str]] = []
+        self.me_result: dict = {"id": "max-bot-42"}
+        self.me_error: Exception | None = None
+        self.webhook_error: Exception | None = None
+
+    async def get_me(self, bot_token: str) -> dict:
+        self.get_me_calls.append(bot_token)
+        if self.me_error is not None:
+            raise self.me_error
+        return self.me_result
+
+    async def set_webhook(self, bot_token: str, url: str, secret: str) -> bool:
+        self.set_webhook_calls.append((bot_token, url, secret))
+        if self.webhook_error is not None:
+            raise self.webhook_error
+        return True
+
+
+@pytest.fixture
+def fake_max():
+    fake = FakeMaxClient()
+    app_override = {get_max_client: lambda: fake}
+    from main import app
+
+    app.dependency_overrides.update(app_override)
+    try:
+        yield fake
+    finally:
+        for key in app_override:
+            app.dependency_overrides.pop(key, None)
+
+
+async def _auth_headers(client, email: str) -> dict[str, str]:
+    await client.post(
+        "/auth/register", json={"email": email, "password": "secret123"}
+    )
+    login = await client.post(
+        "/auth/login", data={"username": email, "password": "secret123"}
+    )
+    token = login.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def test_save_valid_settings(client, fake_max):
+    headers = await _auth_headers(client, "bot@example.com")
+    response = await client.put(
+        "/settings/max",
+        json={"bot_token": "token-123", "webhook_secret": "secret-xyz"},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+    assert fake_max.get_me_calls == ["token-123"]
+    assert len(fake_max.set_webhook_calls) == 1
+    token, url, secret = fake_max.set_webhook_calls[0]
+    assert token == "token-123"
+    assert url.endswith("/webhooks/max/1")
+    assert secret == "secret-xyz"
+
+    read = await client.get("/settings/max", headers=headers)
+    assert read.status_code == 200
+    data = read.json()
+    assert data["max_bot_id"] == "max-bot-42"
+    assert data["is_active"] is True
+    assert data["has_token"] is True
+    assert "bot_token" not in data
+    assert "webhook_secret" not in data
+
+
+async def test_invalid_token_returns_400(client, fake_max):
+    fake_max.me_error = MaxAuthError("rejected")
+    headers = await _auth_headers(client, "badtoken@example.com")
+    response = await client.put(
+        "/settings/max",
+        json={"bot_token": "bad", "webhook_secret": "secret"},
+        headers=headers,
+    )
+    assert response.status_code == 400
+    assert fake_max.set_webhook_calls == []
+
+
+async def test_max_api_unavailable_returns_503(client, fake_max):
+    fake_max.me_error = MaxAPIUnavailable("timeout")
+    headers = await _auth_headers(client, "unavail@example.com")
+    response = await client.put(
+        "/settings/max",
+        json={"bot_token": "token", "webhook_secret": "secret"},
+        headers=headers,
+    )
+    assert response.status_code == 503
+    read = await client.get("/settings/max", headers=headers)
+    assert read.json()["has_token"] is False
+
+
+async def test_set_webhook_failure_returns_503_and_not_saved(client, fake_max):
+    fake_max.webhook_error = MaxAPIUnavailable("webhook failed")
+    headers = await _auth_headers(client, "webhookfail@example.com")
+    response = await client.put(
+        "/settings/max",
+        json={"bot_token": "token", "webhook_secret": "secret"},
+        headers=headers,
+    )
+    assert response.status_code == 503
+    read = await client.get("/settings/max", headers=headers)
+    assert read.json() == {
+        "max_bot_id": None,
+        "is_active": False,
+        "has_token": False,
+    }
+
+
+async def test_read_settings_hides_secrets(client, fake_max):
+    headers = await _auth_headers(client, "hide@example.com")
+    await client.put(
+        "/settings/max",
+        json={"bot_token": "super-token", "webhook_secret": "super-secret"},
+        headers=headers,
+    )
+    read = await client.get("/settings/max", headers=headers)
+    body = read.text
+    assert "super-token" not in body
+    assert "super-secret" not in body
+
+
+async def test_repeat_put_updates_existing_row(client, fake_max, db_engine):
+    headers = await _auth_headers(client, "repeat@example.com")
+    payload = {"bot_token": "t1", "webhook_secret": "s1"}
+    first = await client.put("/settings/max", json=payload, headers=headers)
+    assert first.status_code == 200
+    fake_max.me_result = {"id": "max-bot-99"}
+    second = await client.put(
+        "/settings/max",
+        json={"bot_token": "t2", "webhook_secret": "s2"},
+        headers=headers,
+    )
+    assert second.status_code == 200
+
+    from sqlalchemy import func, select
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with factory() as session:
+        count = await session.scalar(
+            select(func.count()).select_from(MaxBot)
+        )
+        assert count == 1
+        bot = await session.scalar(select(MaxBot))
+        assert bot.max_bot_id == "max-bot-99"
+        assert decrypt(bot.bot_token_encrypted) == "t2"
+        assert decrypt(bot.webhook_secret_encrypted) == "s2"
+
+
+async def test_user_a_cannot_change_user_b_settings(client, fake_max, db_engine):
+    headers_a = await _auth_headers(client, "set-a@example.com")
+    headers_b = await _auth_headers(client, "set-b@example.com")
+
+    await client.put(
+        "/settings/max",
+        json={"bot_token": "token-b", "webhook_secret": "secret-b"},
+        headers=headers_b,
+    )
+    fake_max.me_result = {"id": "max-bot-a"}
+    await client.put(
+        "/settings/max",
+        json={"bot_token": "token-a", "webhook_secret": "secret-a"},
+        headers=headers_a,
+    )
+
+    read_b = await client.get("/settings/max", headers=headers_b)
+    assert read_b.json()["max_bot_id"] == "max-bot-42"
+
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with factory() as session:
+        bots = (await session.scalars(select(MaxBot))).all()
+        assert len(bots) == 2
+        bot_b = next(b for b in bots if b.max_bot_id == "max-bot-42")
+        assert decrypt(bot_b.bot_token_encrypted) == "token-b"
+        assert decrypt(bot_b.webhook_secret_encrypted) == "secret-b"
+
+
+def test_crypto_roundtrip():
+    ciphertext = encrypt("my-secret-value")
+    assert ciphertext != "my-secret-value"
+    assert decrypt(ciphertext) == "my-secret-value"

@@ -3,6 +3,7 @@
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
+*.pyc
 *$py.class
 
 # C extensions
@@ -139,8 +140,10 @@ dmypy.json
 static/
 media/
 
-# FastAPI
-*.html  # Only if html files are not meant to be tracked (depends on project)
+# Deploy artifacts
+acme.json
+postgres_data/
+redis_data/
 
 # OS
 .DS_Store
