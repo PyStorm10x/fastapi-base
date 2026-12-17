@@ -1,0 +1,12 @@
+fastapi
+uvicorn
+sqlalchemy
+alembic
+aiosqlite
+redis
+passlib
+pyjwt
+pydantic-settings
+httpx
+pytest
+pytest-asyncio
