@@ -2,9 +2,73 @@
   {% for task in tasks %}
   <div class="task">
     <strong>{{ task.title }}</strong>
+    <span class="badge">{{ task.template_title or task.template_type }}</span>
     <div class="status">Статус: {{ task.status.value }}</div>
     {% if task.description %}<div>{{ task.description }}</div>{% endif %}
     {% if task.due_at %}<div class="status">Срок: {{ task.due_at }}</div>{% endif %}
+    {% if task.extracted_data %}
+    {% set finance_items = task.extracted_data.get("items") %}
+    {% set other_keys = task.extracted_data.keys() | list | reject("equalto", "items") | list %}
+    <details>
+      <summary>Дополнительные поля</summary>
+      {% if finance_items %}
+      <table>
+        <thead>
+          <tr>
+            <th>Тип</th>
+            <th>Сумма</th>
+            <th>Валюта</th>
+            <th>Категория</th>
+            <th>Контрагент</th>
+            <th>Дата</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in finance_items %}
+          <tr>
+            <td>{% if item.get("entry_type") == "income" %}Доход{% else %}Расход{% endif %}</td>
+            <td>{{ item.get("amount") if item.get("amount") is not none else "" }}</td>
+            <td>{{ item.get("currency") or "" }}</td>
+            <td>{{ item.get("category") or "" }}</td>
+            <td>{{ item.get("vendor") or "" }}</td>
+            <td>
+              {% set occurred = item.get("occurred_at") %}
+              {% if occurred is string %}{{ occurred[:10] }}
+              {% elif occurred %}{{ occurred }}{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if other_keys %}
+      <table>
+        {% for k in other_keys %}
+        {% set v = task.extracted_data.get(k) %}
+        <tr>
+          <td>{{ k }}</td>
+          <td>
+            {% if v is string or v is number %}{{ v }}
+            {% else %}<pre>{{ v | tojson(indent=2) }}</pre>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% endif %}
+      {% else %}
+      <table>
+        {% for k, v in task.extracted_data.items() %}
+        <tr>
+          <td>{{ k }}</td>
+          <td>
+            {% if v is string or v is number %}{{ v }}
+            {% else %}<pre>{{ v | tojson(indent=2) }}</pre>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% endif %}
+    </details>
+    {% endif %}
   </div>
   {% endfor %}
   <p class="status">Всего: {{ total }}</p>

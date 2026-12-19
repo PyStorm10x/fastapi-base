@@ -16,7 +16,7 @@ Bearer JWT (`Authorization: Bearer <access_token>`). Чужая задача
 
 ## Модель ответа `TaskRead`
 
-`tasks_app/schemas.py:24–37`:
+`tasks_app/schemas.py`:
 
 ```json
 {
@@ -27,6 +27,8 @@ Bearer JWT (`Authorization: Bearer <access_token>`). Чужая задача
   "description": "Уточнить сроки поставки",
   "due_at": "2026-12-19T15:00:00Z",
   "assignee": "Иван",
+  "template_type": "task",
+  "extracted_data": null,
   "status": "open",
   "source": "text",
   "created_at": "2026-12-18T10:00:00Z",
@@ -36,6 +38,89 @@ Bearer JWT (`Authorization: Bearer <access_token>`). Чужая задача
 
 `status`: `open` | `done` | `cancelled`. `source`: `voice` | `text`.
 `voice_message_id` заполнен только для задач из голосовых.
+
+`template_type` — имя шаблона извлечения (`task`, `crm_activity`,
+`field_report`, `shift_handover`, `finance`), по умолчанию `task`.
+`extracted_data` — полный payload, как вернула LLM (`model_dump(mode="json")`);
+для задач из сообщений (голос, текст, изображение, документ) воркер заполняет
+его для всех шаблонов, включая `task`; для задач, созданных вручную через
+`POST /tasks`, — `null`. Для шаблонов `task`/`crm_activity`/`field_report`/
+`shift_handover` формат payload описан в
+[ADR-0016](../adr/0016-extraction-templates.md), для `finance` — список
+операций `items` (см. ниже). Подробнее:
+[guides/how-extraction-templates-work.md](../guides/how-extraction-templates-work.md),
+[guides/how-media-and-finance-work.md](../guides/how-media-and-finance-work.md).
+
+Пример ответа `GET /tasks/{id}` для голосового по шаблону `crm_activity`:
+
+```json
+{
+  "id": 43,
+  "user_id": 1,
+  "voice_message_id": 7,
+  "title": "Отправить коммерческое предложение",
+  "description": "Обсудили условия поставки",
+  "due_at": "2026-12-19T12:00:00Z",
+  "assignee": "Иван Петров",
+  "template_type": "crm_activity",
+  "extracted_data": {
+    "company_name": "ООО Ромашка",
+    "contact_person": "Иван Петров",
+    "next_action": "Отправить коммерческое предложение",
+    "next_action_date": "2026-12-19T12:00:00Z",
+    "deal_value": 150000.0,
+    "sentiment": "positive",
+    "raw_notes": "Обсудили условия поставки"
+  },
+  "status": "open",
+  "source": "voice",
+  "created_at": "2026-12-18T10:05:00Z",
+  "updated_at": "2026-12-18T10:05:00Z"
+}
+```
+
+Пример ответа `GET /tasks/{id}` для сообщения (текст/фото/документ) по
+шаблону `finance`:
+
+```json
+{
+  "id": 44,
+  "user_id": 1,
+  "voice_message_id": 8,
+  "title": "Расход: 3500 RUB",
+  "description": "Расход: 3500 RUB (Леруа, Материалы)",
+  "due_at": null,
+  "assignee": null,
+  "template_type": "finance",
+  "extracted_data": {
+    "items": [
+      {
+        "entry_type": "expense",
+        "amount": 3500.0,
+        "currency": "RUB",
+        "category": "Материалы",
+        "description": null,
+        "occurred_at": "2026-12-15T10:00:00",
+        "vendor": "Леруа",
+        "payment_method": "cash"
+      }
+    ],
+    "raw_notes": null
+  },
+  "status": "open",
+  "source": "voice",
+  "created_at": "2026-12-19T10:05:00Z",
+  "updated_at": "2026-12-19T10:05:00Z"
+}
+```
+
+Для `finance` `extracted_data` содержит `items: list[FinanceItem]` (одна
+запись `Task` может содержать несколько операций) и `raw_notes`. Поля
+элемента: `entry_type` (`income` | `expense`), `amount`, `currency`
+(`RUB`), `category`, `description`, `occurred_at`, `vendor`,
+`payment_method` (`cash` | `card` | `transfer` | `unknown`). Подробнее:
+[ADR-0018](../adr/0018-finance-extraction.md),
+[guides/how-media-and-finance-work.md](../guides/how-media-and-finance-work.md).
 
 ## Эндпоинты
 
@@ -239,4 +324,7 @@ curl -i -X DELETE http://localhost:8000/tasks/42 \
 - [../guides/how-idempotency-works.md](../guides/how-idempotency-works.md) — `voice_message_id` UNIQUE
 - [../guides/how-multitenancy-works.md](../guides/how-multitenancy-works.md) — изоляция по `user_id`
 - [../adr/0015-soft-delete-tasks.md](../adr/0015-soft-delete-tasks.md) — soft-delete
+- [../guides/how-extraction-templates-work.md](../guides/how-extraction-templates-work.md) — шаблоны извлечения и `extracted_data`
+- [../guides/how-media-and-finance-work.md](../guides/how-media-and-finance-work.md) — медиа-вход и шаблон `finance`
+- [../adr/0018-finance-extraction.md](../adr/0018-finance-extraction.md) — шаблон «финансы»
 - [../development/adding-feature.md](../development/adding-feature.md) — пример добавления эндпоинта

@@ -18,6 +18,14 @@ from tasks_app import repository as tasks_repository
 logger = logging.getLogger(__name__)
 
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
+MAX_DOCUMENT_SIZE_BYTES = 20 * 1024 * 1024
+MAX_TEXT_LENGTH = 4096
+
+# Поддерживаемые расширения документов. .xls принимается на webhook,
+# но отклоняется воркером (MSG_XLS_UNSUPPORTED).
+SUPPORTED_DOCUMENT_EXTENSIONS = frozenset(
+    {"pdf", "docx", "txt", "csv", "xlsx", "xls"}
+)
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
@@ -56,12 +64,55 @@ async def verify_max_secret(
     return bot
 
 
-def _extract_audio(body: dict[str, Any]) -> dict[str, Any] | None:
+def _extract_media(
+    body: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Возвращает первое поддерживаемое вложение.
+
+    Приоритет при нескольких вложениях: audio/voice > image >
+    document (text обрабатывается отдельно и уступает вложению).
+    """
     attachments = body.get("attachments") or []
+    by_kind: dict[str, dict[str, Any]] = {}
     for attachment in attachments:
-        if attachment.get("type") in ("audio", "voice"):
-            return attachment
+        kind = attachment.get("type")
+        if kind in ("audio", "voice"):
+            by_kind.setdefault("voice", attachment)
+        elif kind in ("image", "photo"):
+            by_kind.setdefault("image", attachment)
+        elif kind in ("document", "file"):
+            by_kind.setdefault("document", attachment)
+    for kind in ("voice", "image", "document"):
+        if kind in by_kind:
+            return by_kind[kind]
     return None
+
+
+def _extract_document_filename(
+    payload: dict[str, Any],
+) -> str | None:
+    """Имя файла документа.
+
+    В MAX docs payload filename не описан — берём первое непустое из
+    возможных полей; иначе None.
+    """
+    for key in ("filename", "name", "title"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _document_extension_unsupported(filename: str | None) -> bool:
+    """Return True if filename is known and extension unsupported."""
+    if not filename:
+        return False
+    dot = filename.rfind(".")
+    if dot < 0:
+        return True
+    return filename[dot + 1:].lower() not in (
+        SUPPORTED_DOCUMENT_EXTENSIONS
+    )
 
 
 @router.post("/max/{user_id}")
@@ -106,35 +157,87 @@ async def max_webhook(
             detail="Invalid update: missing message mid",
         )
 
-    audio = _extract_audio(body)
-    if audio is None:
-        logger.info(
-            "webhook user_id=%s mid=%s stage=ignored reason=no_voice",
-            user_id,
-            max_message_id,
-        )
-        return {"ok": True}
+    attachment = _extract_media(body)
+    attachment_payload = (attachment or {}).get("payload") or {}
 
-    attachment_payload = audio.get("payload") or {}
-    # В MAX API вложение audio содержит payload {url, token}, без size.
+    # В MAX API вложения содержат payload {url, token}, без size.
     # Если size всё же передан — проверяем лимит сразу; иначе лимит
-    # проверит воркер этапа 5 при скачивании.
+    # проверит воркер при скачивании.
     file_size = attachment_payload.get("size")
-    if isinstance(file_size, int) and file_size > MAX_FILE_SIZE_BYTES:
-        logger.warning(
-            "webhook user_id=%s mid=%s stage=ignored reason=file_too_large",
-            user_id,
-            max_message_id,
+    if isinstance(file_size, int):
+        size_limit = (
+            MAX_DOCUMENT_SIZE_BYTES
+            if attachment and attachment.get("type") in ("document", "file")
+            else MAX_FILE_SIZE_BYTES
         )
-        return {"ok": True}
+        if file_size > size_limit:
+            logger.warning(
+                "webhook user_id=%s mid=%s stage=ignored "
+                "reason=file_too_large",
+                user_id,
+                max_message_id,
+            )
+            return {"ok": True}
 
-    # file_id в нашей схеме = token вложения MAX (постоянный ID медиа).
-    file_id = attachment_payload.get("token") or attachment_payload.get("url")
-    if not file_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid update: missing audio file id",
+    if attachment is not None:
+        message_type = {
+            "audio": "voice",
+            "voice": "voice",
+            "image": "image",
+            "photo": "image",
+            "document": "document",
+            "file": "document",
+        }[attachment.get("type")]
+        # file_id в нашей схеме = token вложения MAX (постоянный ID медиа).
+        file_id = attachment_payload.get("token") or attachment_payload.get(
+            "url"
         )
+        if not file_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid update: missing attachment file id",
+            )
+        original_filename: str | None = None
+        if message_type == "document":
+            original_filename = _extract_document_filename(
+                attachment_payload
+            )
+            if _document_extension_unsupported(original_filename):
+                logger.info(
+                    "webhook user_id=%s mid=%s stage=ignored "
+                    "reason=unsupported_document",
+                    user_id,
+                    max_message_id,
+                )
+                return {"ok": True}
+        text_content: str | None = None
+    else:
+        # Вложений нет — пробуем текст.
+        raw_text = body.get("text")
+        if raw_text is None:
+            logger.info(
+                "webhook user_id=%s mid=%s stage=ignored "
+                "reason=no_supported_media",
+                user_id,
+                max_message_id,
+            )
+            return {"ok": True}
+        text_content = str(raw_text)
+        # Пустая/пробельная строка — ошибка валидации (400), чтобы
+        # MAX не ретраил; отсутствующий текст — ignored (200).
+        if not text_content.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid update: empty text",
+            )
+        if len(text_content) > MAX_TEXT_LENGTH:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid update: text too long",
+            )
+        message_type = "text"
+        file_id = None
+        original_filename = None
 
     recipient = message.get("recipient") or {}
     sender = message.get("sender") or {}
@@ -152,7 +255,10 @@ async def max_webhook(
         voice_message = VoiceMessage(
             user_id=user_id,
             max_message_id=max_message_id,
-            file_id=str(file_id),
+            message_type=message_type,
+            file_id=str(file_id) if file_id is not None else None,
+            text_content=text_content,
+            original_filename=original_filename,
             chat_id=chat_id_str,
         )
         session.add(voice_message)

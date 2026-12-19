@@ -200,3 +200,110 @@ def test_crypto_roundtrip():
     ciphertext = encrypt("my-secret-value")
     assert ciphertext != "my-secret-value"
     assert decrypt(ciphertext) == "my-secret-value"
+
+
+async def test_get_template_settings_returns_current_and_available(client):
+    headers = await _auth_headers(client, "tpl-read@example.com")
+    response = await client.get("/settings/template", headers=headers)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["current"] == "task"
+    names = {item["name"] for item in data["available"]}
+    assert names == {
+        "task",
+        "crm_activity",
+        "field_report",
+        "shift_handover",
+        "finance",
+    }
+    for item in data["available"]:
+        assert item["title_ru"]
+        assert "properties" in item["json_schema"]
+
+
+async def test_get_template_settings_requires_auth(client):
+    response = await client.get("/settings/template")
+    assert response.status_code == 401
+
+
+async def test_put_template_settings_updates_current(client):
+    headers = await _auth_headers(client, "tpl-put@example.com")
+    response = await client.put(
+        "/settings/template",
+        json={"template": "crm_activity"},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+    read = await client.get("/settings/template", headers=headers)
+    assert read.json()["current"] == "crm_activity"
+
+
+async def test_put_template_settings_unknown_returns_422(client):
+    headers = await _auth_headers(client, "tpl-bad@example.com")
+    response = await client.put(
+        "/settings/template",
+        json={"template": "does_not_exist"},
+        headers=headers,
+    )
+    assert response.status_code == 422
+
+    read = await client.get("/settings/template", headers=headers)
+    assert read.json()["current"] == "task"
+
+
+async def test_put_template_settings_requires_auth(client):
+    response = await client.put(
+        "/settings/template", json={"template": "crm_activity"}
+    )
+    assert response.status_code == 401
+
+
+async def test_template_settings_isolated_between_users(client):
+    headers_a = await _auth_headers(client, "tpl-a@example.com")
+    headers_b = await _auth_headers(client, "tpl-b@example.com")
+
+    put_a = await client.put(
+        "/settings/template",
+        json={"template": "field_report"},
+        headers=headers_a,
+    )
+    assert put_a.status_code == 200
+
+    read_a = await client.get("/settings/template", headers=headers_a)
+    read_b = await client.get("/settings/template", headers=headers_b)
+    assert read_a.json()["current"] == "field_report"
+    assert read_b.json()["current"] == "task"
+
+
+async def test_portal_items_renders_badge_and_payload(client, db_engine):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from tasks_app.models import Task
+
+    headers = await _auth_headers(client, "portal-tpl@example.com")
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add(
+            Task(
+                user_id=1,
+                title="Позвонить клиенту",
+                template_type="crm_activity",
+                extracted_data={
+                    "company_name": "ООО Ромашка",
+                    "next_action": "Позвонить",
+                },
+                source="voice",
+            )
+        )
+        await session.commit()
+
+    response = await client.get("/portal/tasks/items", headers=headers)
+    assert response.status_code == 200
+    html = response.text
+    assert "CRM-активность" in html
+    assert "Дополнительные поля" in html
+    assert "company_name" in html
+    assert "ООО Ромашка" in html
+    assert "Позвонить клиенту" in html

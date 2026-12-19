@@ -1,229 +1,251 @@
-# Голос → задача (MAX + GigaChat + STT)
+<p align="center">
+  <img src="docs/logo.png" alt="Голос → задача" width="120">
+  <!-- TODO: заменить docs/logo.png на реальный логотип (120×120 PNG или SVG) -->
+</p>
 
-## Что это
+<h1 align="center">Голос → задача</h1>
 
-Принимает голосовые сообщения в MAX-боте, извлекает задачу через GigaChat и показывает её в веб-портале. Каждый пользователь портала имеет собственного независимого MAX-бота.
+<p align="center">
+  Голос, текст, фото и документы в MAX → структурированные задачи и финансы
+  в веб-портале. FastAPI + GigaChat + ARQ.
+</p>
 
-## Документация
-
-Полная документация — в [`docs/index.md`](docs/index.md): руководство пользователя, архитектура, ADR, API, guides, разработка и эксплуатация.
+<p align="center">
+  <img src="https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg" alt="CI">
+  <!-- TODO: заменить OWNER/REPO на реальный GitHub-путь после push -->
+  <img src="https://img.shields.io/badge/python-3.12-blue" alt="Python 3.12">
+  <img src="https://img.shields.io/badge/FastAPI-powered-brightgreen" alt="FastAPI">
+  <img src="https://img.shields.io/badge/PostgreSQL-16-blue" alt="PostgreSQL 16">
+  <img src="https://img.shields.io/badge/tests-196%20passed%20%7C%201%20skipped-brightgreen" alt="Tests">
+  <img src="https://img.shields.io/badge/license-MIT-blue" alt="License MIT">
+</p>
 
 ## Демо
 
-> Плейсхолдер: добавьте сюда гифку сценария «голосовое в MAX → задача в портале» и скриншот портала со списком задач.
+![Голосовое → задача](docs/demo-voice-to-task.gif)
+<!-- TODO: записать гифку сценария «голосовое в MAX → задача в портале» -->
 
-- `docs/demo-voice-to-task.gif` — сценарий «голосовое → задача»
-- `docs/demo-portal.png` — портал `/portal/tasks`
+![Портал](docs/demo-portal.png)
+<!-- TODO: скриншот /portal/tasks со списком задач, включая finance -->
+
+Голосовое в MAX → задача в портале за ≤30 секунд.
+
+## Что это
+
+Менеджеры, мастера, ИП теряют задачи, договорённости и расходы в переписках.
+Этот сервис принимает голос, текст, фото и документы в MAX, извлекает из них
+структуру через GigaChat и показывает в веб-портале. Каждый пользователь — свой
+независимый бот.
+
+5 шаблонов извлечения (задача, CRM-активность, полевой отчёт, передача смены,
+финансы) — пользователь выбирает в настройках (`GET/PUT /settings/template`).
+Один движок под разные сегменты: отдел продаж, стройка/клининг, производство,
+ИП с финансовым учётом.
+
+FastAPI + SQLAlchemy 2.0 async + Alembic + ARQ + Redis + PostgreSQL, 196 тестов
+(SQLite + PostgreSQL), CI на двух диалектах, Docker Compose с Traefik (TLS).
+
+## Возможности
+
+- 🎙 **Голос** → задача через STT (GigaAM / SaluteSpeech / stub) + GigaChat.
+- 💬 **Текст** → задача напрямую, без STT.
+- 🖼 **Изображения** (чеки) → GigaChat Vision или Tesseract → транскрипт → LLM.
+- 📄 **Документы** (PDF, DOCX, TXT, CSV, XLSX) → pypdf / python-docx / openpyxl;
+  сканы PDF — через OCR (vision).
+- 🧩 **5 шаблонов извлечения**: задача, CRM-активность, полевой отчёт,
+  передача смены, финансы (доходы и расходы).
+- 🏢 **Мультитенантность**: свой MAX-бот у каждого пользователя
+  (`UNIQUE(user_id)`), фильтрация всех запросов по JWT.
+- 🔁 **Идемпотентность**: дубликат webhook не создаёт дубль задачи
+  (`max_message_id` UNIQUE, `tasks.voice_message_id` UNIQUE).
+- ⚡ **WebSocket**: live-обновление списка задач (Redis Pub/Sub).
+- 🔐 **Безопасность**: `bot_token` и `webhook_secret` шифруются Fernet;
+  секреты не в логах и не в API-ответах.
+- 🔁 **Retry с классификацией**: транзиентные (5xx/429/сеть) — 3 попытки
+  с backoff; постоянные — сразу failed + `MSG_RETRY`.
+- 🧪 **196 тестов**, CI: `test-sqlite` (ruff + pytest) и `test-postgres`
+  (PostgreSQL 16 + `TEST_DB_URL`).
+- 🐳 **Docker Compose** (postgres, redis, api, arq-worker, traefik)
+  с автоматическим TLS от Let's Encrypt.
+
+**Почему STT за абстракцией.** SaluteSpeech — внешний API с меняющимися
+условиями (продажа пакетов физлицам прекращена), а GigaAM можно развернуть
+локально. Поэтому STT вынесен за интерфейс `STTProvider` с fallback-цепочкой
+primary → secondary (`GigaAM` / `SaluteSpeech`) и `STTUnavailable`: замена или
+отключение провайдера не затрагивает воркер и бизнес-логику. Подробнее —
+[docs/guides/how-stt-works.md](docs/guides/how-stt-works.md).
+
+## Для кого
+
+| Сегмент | Шаблон | Что даёт |
+|---|---|---|
+| Отдел продаж B2B | `crm_activity` | Из голосового — компания, контакт, next_action, deal_value, sentiment |
+| Стройка / клининг | `field_report` | Расходы + инциденты из одного сообщения |
+| Производство / ритейл / охрана | `shift_handover` | Статус смены, проблемы оборудования, склад, безопасность |
+| ИП / мастер / небольшой бизнес | `finance` | Доходы и расходы из голоса, текста, фото чека, PDF/XLSX |
+| Все | `task` | Классическая задача: title, description, due_at, assignee |
+
+## Как это работает
+
+```mermaid
+flowchart LR
+    MAX["MAX Messenger"] -->|"webhook POST /webhooks/max/{user_id}"| API["FastAPI<br/>main.py"]
+    API -->|"INSERT voice_messages"| DB[("PostgreSQL")]
+    API -->|"enqueue process_voice"| R["Redis"]
+    R -->|"очередь ARQ"| W["ARQ worker<br/>worker.py"]
+    W -->|"voice / text / image / document"| P{"message_type"}
+    P -->|"voice"| STT["STTProvider<br/>GigaAM / SaluteSpeech / Stub"]
+    P -->|"text"| TXT["text_content"]
+    P -->|"image"| VIS["VisionProvider<br/>GigaChat Vision / Tesseract / Stub"]
+    P -->|"document"| DOC["DocumentProvider<br/>PDF / DOCX / TXT / XLSX"]
+    STT --> LLM["LLMClient<br/>GigaChat / Stub"]
+    TXT --> LLM
+    VIS --> LLM
+    DOC --> LLM
+    LLM -->|"Task (template_type)"| W
+    W -->|"get_file / send_message"| MAXAPI["MAX Bot API"]
+    W -->|"INSERT tasks"| DB
+    W -->|"SET voice:{mid} / PUBLISH ws:events"| R
+    R -->|"subscriber_loop"| API
+    API -->|"WebSocket /ws/tasks"| PORTAL["Портал<br/>Jinja2 + HTMX"]
+    PORTAL -->|"REST /tasks, /settings"| API
+```
+
+Webhook принимает voice/text/image/document → ARQ → воркер: STT /
+`text_content` / Vision / DocumentProvider → transcript → GigaChat (по шаблону
+пользователя) → Task → портал (WebSocket). Подробнее —
+[docs/architecture.md](docs/architecture.md).
 
 ## Быстрый старт
 
-### Через Docker Compose (рекомендуется)
+### Docker Compose (рекомендуется)
 
 ```bash
-# 1. Скопировать переменные окружения и заполнить секреты
 cp .env.example .env
-
-# 2. Сгенерировать валидный Fernet-ключ и JWT_SECRET
+# заполнить в .env: JWT_SECRET, FERNET_KEY, GIGACHAT_CREDENTIALS, DOMAIN, ACME_EMAIL
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-# вписать в .env: FERNET_KEY=..., JWT_SECRET=..., DOMAIN=..., ACME_EMAIL=...
-
-# 3. Подготовить файл для сертификатов Let's Encrypt
 touch acme.json && chmod 600 acme.json
-
-# 4. Запустить все сервисы
 docker compose up -d --build
-
-# 5. Проверить статус
 curl -k https://<DOMAIN>/health   # → {"status":"ok"}
 ```
 
-После старта:
-
-1. Открыть `https://<DOMAIN>/register`, зарегистрироваться (email + пароль).
-2. Войти на `/login`, попасть в `/portal/tasks`.
-3. В настройках MAX-бота указать `bot_token` и `webhook_secret` своего бота
-   (бэкенд валидирует токен через `getMe` и регистрирует webhook на
-   `https://<DOMAIN>/webhooks/max/{user_id}`).
-4. Отправить боту голосовое в MAX — задача появится в портале.
+После старта: `/register` → `/login` → `/portal/tasks` → в настройках указать
+`bot_token` и `webhook_secret` MAX-бота → отправить боту сообщение.
 
 ### Локально без Docker
 
 ```bash
-python -m venv .venv
-# Windows: .venv\Scripts\activate
-# Linux/Mac: source .venv/bin/activate
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-
-# Локальный .env: DB_URL=sqlite+aiosqlite:///db.sqlite3, REDIS_URL=redis://localhost:6379/0
 alembic upgrade head
-uvicorn main:app --reload
-
-# В отдельном терминале — ARQ-воркер
-arq worker.WorkerSettings
+uvicorn main:app --reload                           # в отдельном терминале: arq worker.WorkerSettings
 ```
 
 > В dev без запущенного Redis старт приложения занимает ~10–11 секунд
-> (ретраи подключения ARQ pool), после чего приложение поднимается и
-> webhook возвращает 503, пока Redis не появится. В проде с Redis этого нет.
+> (ретраи подключения ARQ pool), после чего webhook возвращает 503, пока
+> Redis не появится. В проде с Redis этого нет.
 
-## Архитектура
+Пошагово — [docs/development/setup.md](docs/development/setup.md), деплой на
+VPS — [docs/VPS_CHECKLIST.md](docs/VPS_CHECKLIST.md).
 
-```mermaid
-flowchart LR
-    MAX[MAX Messenger] -->|webhook| WH[FastAPI /webhooks/max/:user_id]
-    WH -->|voice_message| DB[(PostgreSQL)]
-    WH -->|enqueue process_voice| Q[(Redis / ARQ)]
-    Q --> W[ARQ worker]
-    W -->|get_file| MAXAPI[MAX Bot API]
-    W --> STT[STTProvider: GigaAM / SaluteSpeech / Stub]
-    W --> LLM[LLMClient: GigaChat / Stub]
-    LLM -->|TaskExtraction| W
-    W -->|create task| DB
-    W -->|sendMessage| MAXAPI
-    W -->|voice:status| Q
-    W -->|PUBLISH ws:events| Q
-    Q -->|subscriber| API[FastAPI]
-    API -->|WebSocket| PORTAL[Портал Jinja2 + HTMX]
-    API --> DB
-```
+### Переменные окружения
 
-Ключевые решения:
-
-- **Мультитенантность**: все запросы фильтруются по `user_id` из JWT;
-  webhook определяет `user_id` по сегменту URL; `max_bots.user_id` — UNIQUE.
-- **Идемпотентность**: `voice_messages.max_message_id` UNIQUE и
-  `tasks.voice_message_id` UNIQUE — повторная доставка не создаёт вторую задачу.
-- **Секреты**: `bot_token` и `webhook_secret` хранятся зашифрованными (Fernet);
-  в API-ответах и логах не раскрываются.
-- **Абстракции**: `MaxClient`, `STTProvider`, `LLMClient` мокаются в тестах.
-- **События**: воркер публикует в Redis Pub/Sub (`ws:events`), FastAPI
-  подписан и рассылает по WebSocket только задачам своего `user_id`.
-
-## Переменные окружения
-
-| Переменная | Описание | Пример |
+| Переменная | Назначение | Пример |
 |---|---|---|
 | `DB_URL` | DSN PostgreSQL (asyncpg) или SQLite для dev | `postgresql+asyncpg://app:app@postgres:5432/app` |
 | `REDIS_URL` | Redis для ARQ и Pub/Sub | `redis://redis:6379/0` |
-| `JWT_SECRET` | Секрет подписи JWT (в prod ≥32 случайных символов) | `change-me-in-production` |
-| `JWT_EXPIRE_MINUTES` | Время жизни access-токена, мин | `60` |
-| `FERNET_KEY` | Валидный Fernet-ключ (приложение падает на старте, если невалиден) | `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
-| `GIGACHAT_CREDENTIALS` | Base64 `client_id:client_secret` для OAuth GigaChat | `change-me` |
-| `GIGACHAT_SCOPE` | Scope GigaChat | `GIGACHAT_API_PERS` |
+| `JWT_SECRET` | Секрет подписи JWT | `change-me-in-production` |
+| `FERNET_KEY` | Ключ шифрования секретов бота | `Fernet.generate_key()` |
+| `GIGACHAT_CREDENTIALS` | Base64 `client_id:client_secret` для OAuth | `change-me` |
 | `STT_PROVIDER` | `stub` / `gigaam` / `salutespeech` | `stub` |
-| `SALUTE_API_KEY` | Ключ SaluteSpeech (опционально) | *(пусто)* |
-| `MAX_API_BASE_URL` | Базовый URL MAX Bot API | `https://botapi.max.ru` |
-| `MAX_WEBHOOK_BASE_URL` | Публичный HTTPS-адрес приложения для webhook MAX | `https://your-domain.example` |
-| `LOG_LEVEL` | Уровень логирования | `INFO` |
-| `DOMAIN` | Домен для Traefik (docker compose) | `your-domain.example` |
-| `ACME_EMAIL` | Email для Let's Encrypt | `admin@your-domain.example` |
-| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | Учётные данные Postgres в compose | `app` / `change-me` / `app` |
+| `VISION_PROVIDER` | `stub` / `tesseract` / `gigachat` / `auto` | `stub` |
+| `DOCUMENT_PROVIDER` | `auto` / `pdf` / `docx` / `txt` / `xlsx` / `stub` | `auto` |
+| `MAX_WEBHOOK_BASE_URL` | Публичный HTTPS-адрес для webhook MAX | `https://your-domain.example` |
+| `DOMAIN` / `ACME_EMAIL` | Домен и email для Traefik / Let's Encrypt | `your-domain.example` |
 
-## Тесты
+Полный список — в [`.env.example`](.env.example).
+
+## Стек
+
+| Слой | Технологии |
+|---|---|
+| Backend | FastAPI, Pydantic v2, SQLAlchemy 2.0 async, Alembic |
+| БД | PostgreSQL 16 (asyncpg), SQLite (dev/тесты) |
+| Очередь | ARQ (Redis), Redis Pub/Sub для WebSocket-событий |
+| LLM | GigaChat (OAuth, JSON-schema `response_format`, `temperature=0`) |
+| STT | GigaAM, SaluteSpeech, stub (fallback-цепочка) |
+| Vision | GigaChat Vision, Tesseract (lang=rus+eng), stub |
+| Документы | pypdf, python-docx, PyMuPDF (OCR-фолбэк), openpyxl |
+| Frontend | Jinja2 + HTMX (без SPA) |
+| Деплой | Docker Compose, Traefik (Let's Encrypt), multi-stage Dockerfile |
+| Тесты и качество | pytest, pytest-asyncio, httpx.AsyncClient, SQLite + PostgreSQL; ruff, GitHub Actions (`test-sqlite`, `test-postgres`) |
+
+## Тесты и качество
+
+- **196 passed, 1 skipped** (SQLite in-memory и PostgreSQL 16).
+- CI: `test-sqlite` (ruff + pytest) и `test-postgres` (сервисы postgres+redis,
+  `TEST_DB_URL`).
+- Покрыто: auth/JWT, CRUD задач, изоляция пользователей, soft-delete,
+  WebSocket (события + изоляция), настройки MAX-бота (шифрование, повторный
+  PUT), webhook (403/404/400/503, идемпотентность, лимиты 10/20 MB,
+  text/image/document/.exe/.xls), STT/LLM fallback + retry, vision, document
+  (PDF/DOCX/TXT/XLSX, fallback OCR), worker (ветвление по `message_type`,
+  идемпотентность, ошибки), Redis Pub/Sub, graceful shutdown, structured logs.
+- В тестах используются `dependency_overrides`, `FakeMaxClient` / `FakePool` /
+  `FakeRedis` / stub-провайдеры, `httpx.MockTransport` и `caplog` (секреты и
+  транскрипты не попадают в логи) — подробнее в
+  [docs/development/testing.md](docs/development/testing.md).
+- По умолчанию `tests/conftest.py` поднимает SQLite in-memory (`StaticPool`);
+  при заданном `TEST_DB_URL` с `postgresql` таблицы очищаются через
+  `TRUNCATE ... RESTART IDENTITY CASCADE`.
 
 ```bash
-# Локально (SQLite in-memory, быстро)
-pytest tests -v
-
-# Против PostgreSQL (как в CI)
-TEST_DB_URL=postgresql+asyncpg://app:app@localhost:5432/app_test pytest tests -v
+pytest tests -q                                          # SQLite
+TEST_DB_URL=postgresql+asyncpg://app:app@localhost:5432/app_test pytest tests -q   # PostgreSQL
 ```
 
-- По умолчанию `tests/conftest.py` поднимает SQLite in-memory (`StaticPool`),
-  схема создаётся/удаляется на каждый тест.
-- Если задан `TEST_DB_URL` с `postgresql`, используется PostgreSQL: схема
-  создаётся один раз, а между тестами таблицы очищаются через
-  `TRUNCATE ... RESTART IDENTITY CASCADE`.
-- В CI (`.github/workflows/ci.yml`) два job: `test-sqlite` (ruff + pytest)
-  и `test-postgres` (сервисы postgres/redis + `TEST_DB_URL`).
-- Покрыто: регистрация/логин/JWT, CRUD задач, изоляция пользователей,
-  soft-delete, WebSocket-события и изоляция WS, настройки MAX-бота
-  (валидация, шифрование, повторный PUT), webhook (403/404/400/503,
-  идемпотентность, лимит размера), STT/LLM fallback и retry, воркер
-  (идемпотентность, ошибки), Redis Pub/Sub subscriber, graceful shutdown,
-  структурированные логи.
+## Документация
+
+- [docs/index.md](docs/index.md) — навигация по всей документации
+- [docs/adr/README.md](docs/adr/README.md) — 19 ADR (архитектурные решения)
+- [docs/guides/](docs/guides/) — 10 deep-dive guides (MAX, GigaChat, ARQ,
+  WebSocket, идемпотентность, мультитенантность, request_id, STT,
+  extraction templates, media + finance)
+- [docs/api/](docs/api/) — 6 файлов (5 документов: auth, tasks, settings,
+  webhooks, websocket + README)
+- [docs/development/](docs/development/) — 4 файла (setup, testing, code-style,
+  adding-feature)
+- [docs/operations/](docs/operations/) — 5 файлов (deployment, monitoring,
+  troubleshooting, security, backup)
+- [docs/user-guide.md](docs/user-guide.md) — руководство для мастера
+- [docs/faq.md](docs/faq.md) — частые вопросы
+- [docs/VPS_CHECKLIST.md](docs/VPS_CHECKLIST.md) — чек-лист деплоя на VPS
 
 ## Ограничения
 
-- **Русский язык**: интерфейс, промпты и ответы бота — только на русском,
-  мультиязычность не поддерживается.
-- **WebSocket-аутентификация через query-параметр** `?token=<jwt>` — токен
-  может попасть в access-логи; для продакшена рекомендуется cookie или
-  `Authorization`-заголовок.
-- **404 при несуществующем `user_id` в webhook** раскрывает существование
-  пользователя (осознанный trade-off для MVP).
-- **Redis Pub/Sub не гарантирует доставку**: если subscriber отключён в
-  момент публикации, событие теряется. Портал перезапрашивает список задач
-  по HTMX-таймеру.
-- **~11 сек старт в dev без Redis** (ретраи ARQ pool); в проде с Redis нет.
-- **SQLite в дефолтных тестах, PostgreSQL в CI и проде** — диалект-специфичные
-  баги ловятся job'ом `test-postgres`.
-- **STT-провайдер зависит от доступности API**: SaluteSpeech — продажа новых
-  пакетов физлицам прекращена, для юрлиц ограничена; поэтому реализована
-  fallback-цепочка.
-- **HTTPS обязателен для webhook MAX** — MAX требует TLS-эндпоинт.
-- **Лимит файла 10 МБ**: проверяется в webhook, если `size` известен в
-  update, иначе — в воркере при скачивании.
-- **Один бот на пользователя** (`UNIQUE(user_id)` на `max_bots`).
-- **CORS удалён**: портал (Jinja2 + HTMX) и API работают на одном origin.
+- **WebSocket auth через `?token=`** — токен может попасть в access-логи;
+  осознанный trade-off для MVP (см. ADR-0009).
+- **Redis Pub/Sub без гарантии доставки** — портал перезапрашивает список
+  задач по HTMX-таймеру.
+- **Один бот на пользователя** (`UNIQUE(user_id)` на `max_bots`) — осознанно,
+  см. ADR-0005.
+- **XLS не поддерживается** — осознанно (см. ADR-0019): конвертируйте файл в
+  XLSX; при попытке бот отвечает `MSG_XLS_UNSUPPORTED`.
+- **HTTPS обязателен для webhook MAX** — MAX требует TLS-эндпоинт (Traefik +
+  Let's Encrypt).
 
-## Почему STT через абстракцию
+Полный список — в [docs/faq.md](docs/faq.md) и разделах ADR-0017/0018/0019.
 
-SaluteSpeech — внешний API, условия которого меняются (продажа новых пакетов
-для физлиц прекращена, для юрлиц ограничена), а GigaAM может быть развёрнут
-локально. Поэтому STT вынесен за интерфейс `STTProvider`:
+### Известные проблемы / future work
 
-- `GigaAMProvider` и `SaluteSpeechProvider` — реальные провайдеры;
-- `FallbackProvider` — цепочка primary → secondary, при отказе обоих
-  выбрасывается `STTUnavailable`;
-- `StubProvider` — детерминированный провайдер для тестов.
-
-Это не переусложнение, а предусмотрительность: замена или отключение
-провайдера не затрагивает воркер и бизнес-логику.
-
-## Как деплоить
-
-1. Направить A-запись домена на VPS.
-2. Установить Docker и Docker Compose.
-3. Скопировать репозиторий, создать `.env` из `.env.example`, заполнить
-   `DOMAIN`, `ACME_EMAIL`, `JWT_SECRET`, `FERNET_KEY`, `GIGACHAT_CREDENTIALS`,
-   `MAX_WEBHOOK_BASE_URL=https://<DOMAIN>`.
-4. Создать `acme.json` с правами `600`.
-5. `docker compose up -d --build` — Traefik получит сертификат Let's Encrypt,
-   api и arq-worker поднимутся после healthy postgres/redis.
-6. Зарегистрироваться в портале, настроить MAX-бота (`PUT /settings/max`
-   зарегистрирует webhook у MAX).
-7. Отправить голосовое боту и убедиться, что задача появилась в портале.
-
-## Как я тестировал интеграции
-
-- `dependency_overrides` для `get_async_session`, `get_max_client` и
-  `arq_pool` (через `app.state`) — тесты не ходят в реальные сервисы.
-- `FakeMaxClient` / `FakePool` / `FakeRedis` / `StubProvider` /
-  `StubLLMClient` — детерминированные заглушки.
-- `httpx.MockTransport` — проверка, что `MaxClient` передаёт
-  `Authorization`-заголовок и не использует query-параметр `access_token`.
-- `caplog` — проверка, что секреты и транскрипты не попадают в логи.
-
-## Известные проблемы / future work
-
-- Redis Pub/Sub без гарантии доставки (см. «Ограничения»); при необходимости —
-  Redis Streams или outbox-таблица.
-- `voice:{max_message_id}` статус в Redis живёт 1 час; долговременная история
-  статусов не хранится.
+- Redis Pub/Sub без гарантии доставки: при необходимости — Redis Streams или
+  outbox-таблица.
 - UI портала минимальный (Jinja2 + HTMX), без полноценного дизайна.
 - Интеграционные тесты с реальными MAX/GigaChat/STT не автоматизированы
   (требуют внешних credentials и доступности API).
-- На Windows Docker Desktop провайдер Traefik может получать `400` от
-  `docker.sock` (новые версии Docker Engine) и не видеть метки контейнеров;
-  деплой рассчитан на Linux VPS со стандартным `/var/run/docker.sock`.
-- `acme.json` на Linux должен иметь права `600`; на Windows bind-mount
-  отдаёт `777`, и Traefik отклоняет такой файл.
+- `fitz` (PyMuPDF) выдаёт `FutureWarning: The fitz API is deprecated` —
+  миграция на `import pymupdf` запланирована, не блокер.
 
 ## Лицензия
 
 MIT.
-
----
-
-`IMPLEMENTATION_PROMPT.md` оставлен в репозитории как design doc.

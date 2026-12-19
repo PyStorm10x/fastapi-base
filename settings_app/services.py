@@ -3,7 +3,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from max_integration.client import MaxClient
 from services.crypto import encrypt
+from services.extraction_templates import get_template, list_templates
 from settings_app.models import MaxBot
+from users_app.models import User
 
 
 async def get_bot_settings(session: AsyncSession, user_id: int) -> MaxBot | None:
@@ -52,3 +54,26 @@ async def save_bot_settings(
     await session.commit()
     await session.refresh(bot)
     return bot
+
+
+async def get_extraction_template(
+    session: AsyncSession, user_id: int
+) -> str:
+    user = await session.get(User, user_id)
+    return user.extraction_template if user is not None else "task"
+
+
+async def set_extraction_template(
+    session: AsyncSession, user_id: int, template_name: str
+) -> None:
+    # Валидация по реестру: неизвестное имя → KeyError (422 в роутере).
+    get_template(template_name)
+    user = await session.get(User, user_id)
+    if user is None:
+        return
+    user.extraction_template = template_name
+    await session.commit()
+
+
+def list_available_templates() -> list[dict]:
+    return list_templates()

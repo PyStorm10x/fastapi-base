@@ -2,13 +2,36 @@ import json
 import logging
 import time
 from abc import ABC, abstractmethod
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 from pydantic import BaseModel, ValidationError
 
 from config import settings
+from services.extraction_templates import (
+    CrmActivityExtraction,
+    ExpenseItem,
+    ExtractionTemplate,
+    FieldReportExtraction,
+    FinanceExtraction,
+    FinanceItem,
+    IncidentItem,
+    ShiftHandoverExtraction,
+    TaskExtraction,
+)
+
+__all__ = [
+    "NOT_RECOGNIZED_TITLE",
+    "GigaChatClient",
+    "LLMAuthError",
+    "LLMClient",
+    "LLMError",
+    "LLMInvalidResponse",
+    "LLMUnavailable",
+    "StubLLMClient",
+    "TaskExtraction",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -41,17 +64,101 @@ class LLMInvalidResponse(LLMError):
         self.retryable = True
 
 
-class TaskExtraction(BaseModel):
-    title: str
-    description: str | None = None
-    due_at: datetime | None = None
-    assignee: str | None = None
-
-
 class LLMClient(ABC):
     @abstractmethod
-    async def extract_task(self, transcript: str) -> TaskExtraction:
+    async def extract(
+        self, transcript: str, template: ExtractionTemplate
+    ) -> BaseModel:
         ...
+
+
+def _stub_task() -> TaskExtraction:
+    return TaskExtraction(
+        title="Позвонить Ивану",
+        description="Позвонить Ивану завтра в 15:00",
+        due_at=datetime.now(UTC),
+        assignee="Иван",
+    )
+
+
+def _stub_crm_activity() -> CrmActivityExtraction:
+    return CrmActivityExtraction(
+        company_name="ООО Ромашка",
+        contact_person="Иван Петров",
+        next_action="Отправить коммерческое предложение",
+        next_action_date=datetime.now(UTC),
+        deal_value=150000.0,
+        sentiment="positive",
+        raw_notes="Обсудили условия поставки",
+    )
+
+
+def _stub_field_report() -> FieldReportExtraction:
+    return FieldReportExtraction(
+        report_type=["expense", "incident"],
+        expenses=[
+            ExpenseItem(
+                amount=1200.0,
+                currency="RUB",
+                category="материалы",
+                vendor="СтройБаза",
+                payment_method="card",
+                object="Объект 1",
+            )
+        ],
+        incidents=[
+            IncidentItem(
+                description="Протечка крана",
+                priority="medium",
+                assignee="Петров",
+            )
+        ],
+        raw_notes="Смена на объекте 1",
+    )
+
+
+def _stub_shift_handover() -> ShiftHandoverExtraction:
+    return ShiftHandoverExtraction(
+        shift_status="completed_with_issues",
+        equipment_issues=["Не работает насос №2"],
+        inventory_notes="Остаток цемента 5 мешков",
+        safety_incidents=[],
+        next_shift_recommendations="Проверить насос",
+    )
+
+
+def _stub_finance() -> FinanceExtraction:
+    return FinanceExtraction(
+        items=[
+            FinanceItem(
+                entry_type="expense",
+                amount=3500.0,
+                currency="RUB",
+                category="Материалы",
+                vendor="Леруа",
+                payment_method="cash",
+                occurred_at=datetime.now(UTC),
+            ),
+            FinanceItem(
+                entry_type="income",
+                amount=50000.0,
+                currency="RUB",
+                vendor="ООО Ромашка",
+                payment_method="transfer",
+                occurred_at=datetime.now(UTC),
+            ),
+        ],
+        raw_notes="Купил цемент 3500 рублей, получил оплату 50000 рублей",
+    )
+
+
+_STUB_TEMPLATE_FACTORIES: dict[str, Any] = {
+    "task": _stub_task,
+    "crm_activity": _stub_crm_activity,
+    "field_report": _stub_field_report,
+    "shift_handover": _stub_shift_handover,
+    "finance": _stub_finance,
+}
 
 
 class StubLLMClient(LLMClient):
@@ -59,35 +166,47 @@ class StubLLMClient(LLMClient):
 
     def __init__(
         self,
-        result: TaskExtraction | None = None,
+        result: BaseModel | None = None,
         error: Exception | None = None,
     ) -> None:
-        self._result = result or TaskExtraction(
-            title="Позвонить Ивану",
-            description="Позвонить Ивану завтра в 15:00",
-            due_at=datetime.fromisoformat("2026-12-18T15:00:00+00:00"),
-            assignee="Иван",
-        )
+        self._result = result or _stub_task()
         self._error = error
         self.calls: list[str] = []
 
-    async def extract_task(self, transcript: str) -> TaskExtraction:
+    async def extract(
+        self, transcript: str, template: ExtractionTemplate
+    ) -> BaseModel:
         self.calls.append(transcript)
         if self._error is not None:
             raise self._error
-        return self._result
+        if isinstance(self._result, template.model_class):
+            return self._result
+        return _STUB_TEMPLATE_FACTORIES[template.name]()
 
 
-def _build_prompt(transcript: str) -> str:
+def _build_prompt(transcript: str, template: ExtractionTemplate) -> str:
     now_utc = datetime.now().astimezone().isoformat()
-    return (
-        "Извлеки задачу из транскрипта. Относительные даты "
-        '("завтра", "в пятницу") вычисли от '
-        f"{now_utc}. Верни ISO8601 для due_at. Если due_at не удаётся "
-        "извлечь — null, не выдумывай. Если задача не извлекается — "
-        f'верни title="{NOT_RECOGNIZED_TITLE}". '
-        f"Транскрипт: {transcript}"
-    )
+    parts = [
+        (
+            f"Верни JSON строго по схеме `{template.name}`. "
+            "Не добавляй поля вне схемы."
+        ),
+        (
+            'Относительные даты ("завтра", "в пятницу") вычисли от '
+            f"{now_utc}. Для полей типа datetime верни ISO8601."
+        ),
+        (
+            "Если поле необязательное и его нет в тексте — верни null "
+            "(или не включай, если поле не required)."
+        ),
+    ]
+    if template.name == "task":
+        parts.append(
+            "Если задача не извлекается — "
+            f'верни title="{NOT_RECOGNIZED_TITLE}".'
+        )
+    parts.append(f"Транскрипт: {transcript}")
+    return " ".join(parts)
 
 
 class GigaChatClient(LLMClient):
@@ -148,23 +267,29 @@ class GigaChatClient(LLMClient):
         self._token_expires_at = time.time() + expires_in
         return self._token
 
-    async def extract_task(self, transcript: str) -> TaskExtraction:
+    async def extract(
+        self, transcript: str, template: ExtractionTemplate
+    ) -> BaseModel:
         token = await self._get_token()
-        schema = {
-            "type": "object",
-            "properties": {
-                "title": {"type": "string"},
-                "description": {"type": ["string", "null"]},
-                "due_at": {"type": ["string", "null"]},
-                "assignee": {"type": ["string", "null"]},
-            },
-            "required": ["title"],
-        }
+        # Схема берётся из Pydantic-модели шаблона (model_json_schema()).
+        # Передаём как есть, включая $defs для вложенных моделей
+        # (ExpenseItem/IncidentItem): GigaChat принимает json_schema
+        # целиком. Если конкретная версия API начнёт отклонять $defs —
+        # развернуть ссылки inline (см. ADR-0016).
+        schema = template.json_schema
         body: dict[str, Any] = {
             "model": "GigaChat",
             "messages": [
-                {"role": "system", "content": "Ты извлекаешь задачи."},
-                {"role": "user", "content": _build_prompt(transcript)},
+                {
+                    "role": "system",
+                    "content": (
+                        f"Ты извлекаешь данные по шаблону {template.name}."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": _build_prompt(transcript, template),
+                },
             ],
             "temperature": 0,
             "response_format": {
@@ -195,6 +320,6 @@ class GigaChatClient(LLMClient):
             content = data["choices"][0]["message"]["content"]
             if isinstance(content, str):
                 content = json.loads(content)
-            return TaskExtraction.model_validate(content)
+            return template.model_class.model_validate(content)
         except (KeyError, IndexError, ValueError, ValidationError) as exc:
             raise LLMInvalidResponse("GigaChat returned invalid JSON") from exc

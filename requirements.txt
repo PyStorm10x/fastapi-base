@@ -17,3 +17,9 @@ python-multipart
 pytest
 pytest-asyncio
 ruff
+pytesseract
+pillow
+pypdf
+python-docx
+PyMuPDF
+openpyxl

@@ -47,15 +47,47 @@ def _voice_update(
     }
 
 
-def _text_update(mid: str = "msg-text") -> dict:
+def _text_update(
+    mid: str = "msg-text", text: str | None = "привет"
+) -> dict:
     return {
         "update_type": "message_created",
         "timestamp": 123,
         "message": {
             "sender": {"user_id": 555, "first_name": "U", "is_bot": False},
-            "recipient": {"chat_id": 777, "chat_type": "dialog"},
+            "recipient": {
+                "chat_id": 777,
+                "chat_type": "dialog",
+            },
             "timestamp": 123,
-            "body": {"mid": mid, "seq": 1, "text": "привет"},
+            "body": {"mid": mid, "seq": 1, "text": text},
+        },
+    }
+
+
+def _attachment_update(
+    mid: str,
+    attachment_type: str,
+    payload: dict,
+) -> dict:
+    return {
+        "update_type": "message_created",
+        "timestamp": 123,
+        "message": {
+            "sender": {"user_id": 555, "first_name": "U", "is_bot": False},
+            "recipient": {
+                "chat_id": 777,
+                "chat_type": "dialog",
+            },
+            "timestamp": 123,
+            "body": {
+                "mid": mid,
+                "seq": 1,
+                "text": None,
+                "attachments": [
+                    {"type": attachment_type, "payload": payload}
+                ],
+            },
         },
     }
 
@@ -237,10 +269,127 @@ async def test_large_file_ignored(client, bot_user, pool):
         assert count == 0
 
 
-async def test_text_message_ignored(client, bot_user, pool):
+async def test_text_message_accepted(client, bot_user, pool):
     response = await client.post(
         "/webhooks/max/1",
         json=_text_update(),
+        headers=_headers("hook-secret"),
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+    async with bot_user["factory"]() as session:
+        voice = await session.scalar(select(VoiceMessage))
+        assert voice is not None
+        assert voice.message_type == "text"
+        assert voice.text_content == "привет"
+        assert voice.file_id is None
+
+    assert len(pool.jobs) == 1
+    assert pool.jobs[0][0] == "process_voice"
+
+
+async def test_empty_text_returns_400(client, bot_user, pool):
+    for text in ("", "   "):
+        response = await client.post(
+            "/webhooks/max/1",
+            json=_text_update(mid=f"msg-empty-{text!r}", text=text),
+            headers=_headers("hook-secret"),
+        )
+        assert response.status_code == 400
+    assert pool.jobs == []
+
+
+async def test_too_long_text_returns_400(client, bot_user, pool):
+    response = await client.post(
+        "/webhooks/max/1",
+        json=_text_update(mid="msg-long", text="a" * 4097),
+        headers=_headers("hook-secret"),
+    )
+    assert response.status_code == 400
+    assert pool.jobs == []
+
+
+async def test_image_message_accepted(client, bot_user, pool):
+    response = await client.post(
+        "/webhooks/max/1",
+        json=_attachment_update(
+            "msg-image",
+            "image",
+            {"token": "tok-image", "url": "https://files.max/i.png"},
+        ),
+        headers=_headers("hook-secret"),
+    )
+    assert response.status_code == 200
+
+    async with bot_user["factory"]() as session:
+        voice = await session.scalar(select(VoiceMessage))
+        assert voice is not None
+        assert voice.message_type == "image"
+        assert voice.file_id == "tok-image"
+
+    assert len(pool.jobs) == 1
+
+
+async def test_photo_alias_accepted_as_image(client, bot_user, pool):
+    response = await client.post(
+        "/webhooks/max/1",
+        json=_attachment_update(
+            "msg-photo", "photo", {"token": "tok-photo"}
+        ),
+        headers=_headers("hook-secret"),
+    )
+    assert response.status_code == 200
+
+    async with bot_user["factory"]() as session:
+        voice = await session.scalar(select(VoiceMessage))
+        assert voice is not None
+        assert voice.message_type == "image"
+        assert voice.file_id == "tok-photo"
+
+    assert len(pool.jobs) == 1
+
+
+@pytest.mark.parametrize(
+    "filename",
+    ["receipt.pdf", "report.xlsx", "legacy.xls", "notes.txt", "data.csv"],
+)
+async def test_document_accepted(
+    client, bot_user, pool, filename
+):
+    response = await client.post(
+        "/webhooks/max/1",
+        json=_attachment_update(
+            f"msg-doc-{filename}",
+            "file",
+            {"token": f"tok-{filename}", "filename": filename},
+        ),
+        headers=_headers("hook-secret"),
+    )
+    assert response.status_code == 200
+
+    async with bot_user["factory"]() as session:
+        voice = await session.scalar(
+            select(VoiceMessage).where(
+                VoiceMessage.max_message_id == f"msg-doc-{filename}"
+            )
+        )
+        assert voice is not None
+        assert voice.message_type == "document"
+        assert voice.file_id == f"tok-{filename}"
+        assert voice.original_filename == filename
+
+    assert len(pool.jobs) == 1
+
+
+async def test_unsupported_document_ignored(client, bot_user, pool):
+    response = await client.post(
+        "/webhooks/max/1",
+        json=_attachment_update(
+            "msg-exe",
+            "file",
+            {"token": "tok-exe", "filename": "malware.exe"},
+        ),
         headers=_headers("hook-secret"),
     )
     assert response.status_code == 200
@@ -251,6 +400,138 @@ async def test_text_message_ignored(client, bot_user, pool):
             select(func.count()).select_from(VoiceMessage)
         )
         assert count == 0
+
+
+async def test_document_without_filename_accepted(client, bot_user, pool):
+    response = await client.post(
+        "/webhooks/max/1",
+        json=_attachment_update(
+            "msg-doc-nofn", "document", {"token": "tok-nofn"}
+        ),
+        headers=_headers("hook-secret"),
+    )
+    assert response.status_code == 200
+
+    async with bot_user["factory"]() as session:
+        voice = await session.scalar(select(VoiceMessage))
+        assert voice is not None
+        assert voice.message_type == "document"
+        assert voice.original_filename is None
+
+    assert len(pool.jobs) == 1
+
+
+async def test_large_image_ignored(client, bot_user, pool):
+    response = await client.post(
+        "/webhooks/max/1",
+        json=_attachment_update(
+            "msg-big-img",
+            "image",
+            {"token": "tok-big", "size": 11 * 1024 * 1024},
+        ),
+        headers=_headers("hook-secret"),
+    )
+    assert response.status_code == 200
+    assert pool.jobs == []
+    async with bot_user["factory"]() as session:
+        count = await session.scalar(
+            select(func.count()).select_from(VoiceMessage)
+        )
+        assert count == 0
+
+
+async def test_large_document_ignored(client, bot_user, pool):
+    response = await client.post(
+        "/webhooks/max/1",
+        json=_attachment_update(
+            "msg-big-doc",
+            "file",
+            {"token": "tok-big-doc", "size": 21 * 1024 * 1024},
+        ),
+        headers=_headers("hook-secret"),
+    )
+    assert response.status_code == 200
+    assert pool.jobs == []
+    async with bot_user["factory"]() as session:
+        count = await session.scalar(
+            select(func.count()).select_from(VoiceMessage)
+        )
+        assert count == 0
+
+
+async def test_document_within_20mb_accepted(client, bot_user, pool):
+    response = await client.post(
+        "/webhooks/max/1",
+        json=_attachment_update(
+            "msg-doc-20mb",
+            "file",
+            {"token": "tok-20mb", "filename": "big.pdf", "size": 20 * 1024 * 1024},
+        ),
+        headers=_headers("hook-secret"),
+    )
+    assert response.status_code == 200
+    assert len(pool.jobs) == 1
+
+
+async def test_attachment_without_file_id_returns_400(
+    client, bot_user, pool
+):
+    response = await client.post(
+        "/webhooks/max/1",
+        json=_attachment_update("msg-nofile", "image", {}),
+        headers=_headers("hook-secret"),
+    )
+    assert response.status_code == 400
+
+
+async def test_unsupported_media_ignored(client, bot_user, pool):
+    response = await client.post(
+        "/webhooks/max/1",
+        json=_attachment_update(
+            "msg-sticker", "sticker", {"sticker_id": "1"}
+        ),
+        headers=_headers("hook-secret"),
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    assert pool.jobs == []
+    async with bot_user["factory"]() as session:
+        count = await session.scalar(
+            select(func.count()).select_from(VoiceMessage)
+        )
+        assert count == 0
+
+
+async def test_attachment_priority_over_text(client, bot_user, pool):
+    update = _attachment_update(
+        "msg-mixed", "image", {"token": "tok-mixed"}
+    )
+    update["message"]["body"]["text"] = "подпись к картинке"
+    response = await client.post(
+        "/webhooks/max/1",
+        json=update,
+        headers=_headers("hook-secret"),
+    )
+    assert response.status_code == 200
+
+    async with bot_user["factory"]() as session:
+        voice = await session.scalar(select(VoiceMessage))
+        assert voice is not None
+        assert voice.message_type == "image"
+
+
+async def test_arq_unavailable_text_returns_503(
+    client, bot_user, pool
+):
+    from main import app
+
+    app.state.arq_pool = None
+    response = await client.post(
+        "/webhooks/max/1",
+        json=_text_update(mid="msg-503"),
+        headers=_headers("hook-secret"),
+    )
+    assert response.status_code == 503
 
 
 async def test_unknown_update_type_ignored(client, bot_user, pool):

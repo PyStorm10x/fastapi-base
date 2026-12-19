@@ -11,9 +11,11 @@ import worker
 from max_integration.events import WS_CHANNEL, subscriber_loop
 from max_integration.models import VoiceMessage
 from services.crypto import encrypt
+from services.document import StubDocumentProvider
 from services.llm import StubLLMClient
 from services.logging import JsonFormatter, request_id_var
 from services.stt import StubProvider
+from services.vision import StubProvider as VisionStubProvider
 from settings_app.models import MaxBot
 from tasks_app.models import Task
 from tasks_app.websocket import ws_manager
@@ -134,6 +136,8 @@ async def test_worker_publishes_to_redis_and_subscriber_calls_publish_local(
         "stt_provider": StubProvider(),
         "llm_client": StubLLMClient(),
         "redis": redis,
+        "vision_provider": VisionStubProvider(),
+        "document_provider": StubDocumentProvider(),
     }
     await worker.process_voice(ctx, 1)
     assert len(redis.published) == 1

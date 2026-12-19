@@ -66,6 +66,52 @@
 | **HTMX и Jinja2** | Jinja2 рендерит HTML-шаблоны портала (`templates/`), HTMX подгружает фрагменты (например, `/portal/tasks/items`) без SPA-фреймворка. См. [ADR-0011](adr/0011-jinja2-htmx-no-spa.md). |
 | **Traefik и acme.json** | Traefik — reverse-proxy из `docker-compose.yml`, получающий TLS-сертификаты Let's Encrypt. Сертификаты хранятся в файле `acme.json`, которому на Linux нужны права `600`. См. [operations/deployment.md](operations/deployment.md). |
 
+## Шаблоны извлечения (extraction templates)
+
+| Термин | Определение |
+|---|---|
+| **extraction_template** | Поле `users.extraction_template` (`String(64)`, `default='task'`) — выбранный пользователем шаблон извлечения. Меняется через `GET/PUT /settings/template`. См. [ADR-0016](adr/0016-extraction-templates.md). |
+| **template_type** | Поле `tasks.template_type` (`String(64)`, `default='task'`) — имя шаблона, по которому извлечена задача (`task`, `crm_activity`, `field_report`, `shift_handover`). |
+| **extracted_data** | Поле `tasks.extracted_data` (`JSON`, nullable) — полный payload от LLM (`model_dump(mode="json")`); для голосовых заполняется для всех шаблонов, включая `task`. |
+| **ExtractionTemplate** | Frozen dataclass в `services/extraction_templates.py`: `name`, `title_ru`, `model_class` и свойство `json_schema` (`model_class.model_json_schema()`). |
+| **CrmActivityExtraction** | Pydantic-модель CRM-активности: `company_name`, `contact_person`, `next_action`, `next_action_date`, `deal_value`, `sentiment`, `raw_notes`. |
+| **FieldReportExtraction** | Pydantic-модель полевого отчёта: `report_type`, `expenses`, `incidents`, `raw_notes`. |
+| **ShiftHandoverExtraction** | Pydantic-модель передачи смены: `shift_status`, `equipment_issues`, `inventory_notes`, `safety_incidents`, `next_shift_recommendations`. |
+| **ExpenseItem / IncidentItem** | Вложенные Pydantic-модели для `FieldReportExtraction`: строка расхода (`amount`, `currency`, `category`, `vendor`, `payment_method`, `object`) и инцидент (`description`, `priority`, `assignee`). |
+| **FinanceExtraction** | Pydantic-модель шаблона `finance`: `items: list[FinanceItem]` и `raw_notes` (`extra="forbid"`). См. [ADR-0018](adr/0018-finance-extraction.md). |
+| **FinanceItem** | Элемент списка операций в `FinanceExtraction`: `entry_type`, `amount`, `currency` (`"RUB"`), `category`, `description`, `occurred_at`, `vendor`, `payment_method`. |
+| **entry_type** | Поле `FinanceItem` — тип финансовой операции: `income` (доход) или `expense` (расход). В портале отображается как «Доход»/«Расход». |
+| **map_to_task_fields** | Функция в `services/extraction_mapping.py`: маппит payload шаблона в базовые поля `Task` (`title`, `description`, `due_at`, `assignee`). Для `finance` — `_map_finance`. |
+
+## Мультимедиа и документы
+
+| Термин | Определение |
+|---|---|
+| **message_type** | Поле `voice_messages.message_type` (`String(16)`, `default='voice'`) — тип входа: `voice`, `text`, `image`, `document`. Воркер ветвится по нему в `_process_voice`. См. [ADR-0017](adr/0017-multi-media-input.md). |
+| **text_content** | Поле `voice_messages.text_content` (`Text`, nullable) — текст сообщения для `message_type='text'`; воркер использует его как `transcript`. |
+| **original_filename** | Поле `voice_messages.original_filename` (`String(255)`, nullable) — имя файла документа из MAX (`payload.filename`/`name`/`title`), используется для маршрутизации по расширению и проверки `.xls`. |
+| **VisionProvider** | Абстрактный базовый класс OCR-провайдера в `services/vision.py`: `async def extract_text(image_bytes, mime) -> str`. См. [ADR-0017](adr/0017-multi-media-input.md). |
+| **GigaChatVisionProvider** | Multimodal-провайдер GigaChat: отправляет изображение как `image_url` с data-URL и возвращает свободный текст (OCR); структуру далее извлекает `llm.extract`. |
+| **TesseractProvider** | Локальный OCR-провайдер через `pytesseract` (`lang="rus+eng"`, fallback `eng`); системная зависимость `tesseract-ocr` установлена в `Dockerfile`. |
+| **StubVisionProvider** | Детерминированный vision-провайдер для тестов (`services.vision.StubProvider`, возвращает `STUB_IMAGE_TEXT`). |
+| **FallbackVisionProvider** | Провайдер-обёртка `services.vision.FallbackProvider`: пробует primary, при ошибке — secondary; если упали оба — `VisionUnavailable`. |
+| **VisionUnavailable** | Исключение «все vision-провайдеры недоступны»; не retryable. В воркере → статус `failed` + `MSG_RETRY`. |
+| **DocumentProvider** | Абстрактный базовый класс парсера документов в `services/document.py`: `async def extract_text(file_bytes, filename, mime) -> str`. См. [ADR-0019](adr/0019-document-parsing.md). |
+| **PdfTextProvider** | `DocumentProvider` для текстового слоя PDF через `pypdf`; короткий текст не считает ошибкой (решает `FallbackDocumentProvider`). |
+| **PdfOcrProvider** | `DocumentProvider` для сканов PDF: `PyMuPDF` (`fitz`) рендерит до 10 страниц в PNG (`dpi=150`), текст извлекает `VisionProvider` (DI через конструктор). |
+| **DocxProvider** | `DocumentProvider` для DOCX через `python-docx`: `paragraphs` + таблицы (строки через `" | "`). |
+| **TxtProvider** | `DocumentProvider` для TXT и CSV: декодирование `utf-8` с `errors="replace"`; пустой файл → `DocumentUnavailable`. |
+| **XlsxProvider** | `DocumentProvider` для XLSX через `openpyxl` (`data_only=True`, `read_only=True`); лимиты 5 листов × 500 строк × 50 колонок; формат `### Sheet: <name>` + `col | col`. |
+| **StubDocumentProvider** | Детерминированный document-провайдер для тестов (`STUB_DOCUMENT_TEXT`). |
+| **FallbackDocumentProvider** | `DocumentProvider` с маршрутизацией по расширению/`mime`: PDF → текст, при `< 50` символов → OCR; `xls` → `DocumentUnavailable`; неизвестный формат → `DocumentUnavailable`. |
+| **DocumentUnavailable** | Исключение «документ не распознан / формат не поддерживается»; не retryable. В воркере → статус `failed` + `MSG_RETRY`. |
+| **MAX_DOCUMENT_SIZE_BYTES** | Лимит размера документа — 20 MB (в webhook и воркере); для voice/image действует `MAX_FILE_SIZE_BYTES` = 10 MB. |
+| **MSG_XLS_UNSUPPORTED** | Ответ пользователю в MAX для `.xls`: «XLS не поддерживается, пришлите файл в формате XLSX». Webhook `.xls` принимает, воркер отклоняет без создания задачи. |
+| **openpyxl** | Библиотека чтения/записи XLSX. В проекте — только чтение (`XlsxProvider`), `pandas` для Excel не используется. |
+| **pypdf** | Библиотека чтения PDF; используется в `PdfTextProvider` для извлечения текстового слоя. |
+| **python-docx** | Библиотека чтения DOCX; используется в `DocxProvider` (`paragraphs` + `tables`). |
+| **PyMuPDF** | Библиотека рендера PDF (импортируется как `fitz`); используется в `PdfOcrProvider` для растрирования страниц под OCR. |
+
 ## Наблюдаемость
 
 | Термин | Определение |

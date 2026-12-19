@@ -1,0 +1,150 @@
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict
+
+
+class TaskExtraction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str
+    description: str | None = None
+    due_at: datetime | None = None
+    assignee: str | None = None
+
+
+class CrmActivityExtraction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    company_name: str
+    contact_person: str | None = None
+    next_action: str
+    next_action_date: datetime | None = None
+    deal_value: float | None = None
+    sentiment: Literal["positive", "neutral", "negative"] | None = None
+    raw_notes: str | None = None
+
+
+class ExpenseItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    amount: float
+    currency: str
+    category: str | None = None
+    vendor: str | None = None
+    payment_method: Literal["cash", "card", "unknown"] | None = None
+    object: str | None = None
+
+
+class IncidentItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    description: str
+    priority: Literal["low", "medium", "high"]
+    assignee: str | None = None
+
+
+class FieldReportExtraction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    report_type: list[Literal["expense", "incident", "other"]]
+    expenses: list[ExpenseItem]
+    incidents: list[IncidentItem]
+    raw_notes: str | None = None
+
+
+class ShiftHandoverExtraction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    shift_status: Literal[
+        "completed_ok", "completed_with_issues", "failed", "unknown"
+    ]
+    equipment_issues: list[str] = []
+    inventory_notes: str | None = None
+    safety_incidents: list[str] = []
+    next_shift_recommendations: str | None = None
+
+
+class FinanceItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    entry_type: Literal["income", "expense"]
+    amount: float
+    currency: str = "RUB"
+    category: str | None = None
+    description: str | None = None
+    occurred_at: datetime | None = None
+    vendor: str | None = None
+    payment_method: Literal[
+        "cash", "card", "transfer", "unknown"
+    ] | None = None
+
+
+class FinanceExtraction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[FinanceItem]
+    raw_notes: str | None = None
+
+
+@dataclass(frozen=True)
+class ExtractionTemplate:
+    name: str
+    title_ru: str
+    model_class: type[BaseModel]
+
+    @property
+    def json_schema(self) -> dict[str, Any]:
+        return self.model_class.model_json_schema()
+
+
+TEMPLATES: dict[str, ExtractionTemplate] = {
+    "task": ExtractionTemplate(
+        name="task",
+        title_ru="Задача",
+        model_class=TaskExtraction,
+    ),
+    "crm_activity": ExtractionTemplate(
+        name="crm_activity",
+        title_ru="CRM-активность",
+        model_class=CrmActivityExtraction,
+    ),
+    "field_report": ExtractionTemplate(
+        name="field_report",
+        title_ru="Полевой отчёт",
+        model_class=FieldReportExtraction,
+    ),
+    "shift_handover": ExtractionTemplate(
+        name="shift_handover",
+        title_ru="Передача смены",
+        model_class=ShiftHandoverExtraction,
+    ),
+    "finance": ExtractionTemplate(
+        name="finance",
+        title_ru="Финансы",
+        model_class=FinanceExtraction,
+    ),
+}
+
+
+def get_template(name: str) -> ExtractionTemplate:
+    try:
+        return TEMPLATES[name]
+    except KeyError as exc:
+        available = ", ".join(sorted(TEMPLATES))
+        raise KeyError(
+            f"Unknown extraction template: {name!r}. "
+            f"Available: {available}"
+        ) from exc
+
+
+def list_templates() -> list[dict[str, Any]]:
+    return [
+        {
+            "name": template.name,
+            "title_ru": template.title_ru,
+            "json_schema": template.json_schema,
+        }
+        for template in TEMPLATES.values()
+    ]

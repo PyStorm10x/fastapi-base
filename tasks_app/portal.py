@@ -7,6 +7,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_async_session
+from services.extraction_templates import list_templates
 from tasks_app import repository
 from users_app.dependencies import get_current_user
 from users_app.models import User
@@ -39,6 +40,13 @@ async def tasks_items(
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> HTMLResponse:
     items, total = await repository.list_tasks(session, current_user.id)
+    titles = {
+        entry["name"]: entry["title_ru"] for entry in list_templates()
+    }
+    for item in items:
+        item.template_title = titles.get(
+            item.template_type, item.template_type
+        )
     return templates.TemplateResponse(
         request,
         "tasks_items.html",

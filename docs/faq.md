@@ -12,9 +12,10 @@
 
 Проверьте по порядку: бот подключён и активен (`GET /settings/max` →
 `"is_active": true`, `"has_token": true`), вы пишете именно **своему** боту
-(каждому пользователю портала соответствует свой бот), сообщение —
-голосовое (текстовые сообщения бот не обрабатывает). Если всё так, возможно,
-временно недоступен один из внешних сервисов — попробуйте позже. Подробнее:
+(каждому пользователю портала соответствует свой бот), сообщение — голосовое,
+текстовое, изображение (чек) или документ (PDF, DOCX, TXT, CSV, XLSX). Если
+всё так, возможно, временно недоступен один из внешних сервисов —
+попробуйте позже. Подробнее:
 [guides/how-max-bot-works.md](guides/how-max-bot-works.md).
 
 ### Сколько это стоит?
@@ -77,11 +78,42 @@
 [user-guide.md](user-guide.md#редактирование-отметка-выполнено-удаление) и
 [api/tasks.md](api/tasks.md).
 
-### Работает ли бот с обычными (текстовыми) сообщениями?
+### Можно ли отправить текст вместо голоса?
 
-Нет: webhook обрабатывает только сообщения с аудио-вложением (`audio` или
-`voice`), текстовые сообщения игнорируются (`stage=ignored reason=no_voice`).
-Текстовую задачу можно создать вручную на странице «Мои задачи».
+Да: webhook принимает текстовые сообщения (`message.body.text`, 1..4096
+символов) с `message_type="text"`. Воркер берёт `text_content` как
+`transcript` и дальше делает обычный `llm.extract` по выбранному шаблону —
+STT и vision не вызываются. Пустой/пробельный текст или длиннее 4096
+символов → `400`, сообщение без текста и без вложения → `200 ignored`.
+Подробнее: [guides/how-media-and-finance-work.md](guides/how-media-and-finance-work.md),
+[api/webhooks.md](api/webhooks.md).
+
+### Как загрузить чек?
+
+Отправьте фото чека (`image`/`photo`) или документ (`document`/`file`): PDF,
+DOCX, TXT, CSV, XLSX. Для фото текст извлекает GigaChat Vision или tesseract
+(`VisionProvider`); для PDF — сначала `pypdf` (текстовый слой), а если текст
+пустой/короткий — OCR через vision; для XLSX — `openpyxl` (значения, не
+формулы, лимиты 5 листов × 500 строк × 50 колонок). Результат виден в
+портале; для шаблона `finance` операции показываются таблицей в блоке
+«Дополнительные поля». Подробнее:
+[guides/how-media-and-finance-work.md](guides/how-media-and-finance-work.md),
+[adr/0019-document-parsing.md](adr/0019-document-parsing.md).
+
+### Можно ли прислать старый .xls?
+
+Нет, `.xls` осознанно не поддерживается (ADR-0019): `xlrd` — legacy, а
+конвертация в XLSX тривиальна. Webhook `.xls` примет (200), но воркер
+отклонит и ответит в MAX «XLS не поддерживается, пришлите файл в формате
+XLSX», задача не создаётся. Пересохраните файл как `.xlsx`.
+
+### Где посмотреть финансы?
+
+В портале, в задаче с `template_type="finance"` (бейдж «Финансы»): в
+`<details>` «Дополнительные поля» рендерится таблица операций
+`Тип | Сумма | Валюта | Категория | Контрагент | Дата`. Агрегация и отчёты
+(суммы за период, по категориям) — future work: `extracted_data` — JSON без
+индексов. Подробнее: [adr/0018-finance-extraction.md](adr/0018-finance-extraction.md).
 
 ## Я разработчик / хочу задеплоить
 
@@ -150,6 +182,35 @@ Linux VPS с Docker Compose, домен с A-записью, `.env`, `acme.json`
 `request_id` и `stage`. Типовые проблемы — в таблице
 [operations/troubleshooting.md](operations/troubleshooting.md), мониторинг —
 в [operations/monitoring.md](operations/monitoring.md).
+
+### Можно ли использовать продукт для отдела продаж / стройки / производства?
+
+Да: схема извлечения сменная. Пользователь выбирает шаблон в настройках
+(`PUT /settings/template`): `task` (обычная задача), `crm_activity`
+(CRM-активность), `field_report` (полевой отчёт), `shift_handover`
+(передача смены), `finance` (доходы и расходы). Один движок (голос/текст/
+изображение/документ → transcript → LLM → БД → портал) обслуживает все
+шаблоны, полный payload виден в портале в блоке «Дополнительные поля».
+Подробнее: [guides/how-extraction-templates-work.md](guides/how-extraction-templates-work.md),
+[guides/how-media-and-finance-work.md](guides/how-media-and-finance-work.md),
+[adr/0016-extraction-templates.md](adr/0016-extraction-templates.md),
+[adr/0018-finance-extraction.md](adr/0018-finance-extraction.md).
+
+### Как добавить свой шаблон извлечения?
+
+Пока только через код: новая Pydantic-модель с `extra="forbid"` в
+`services/extraction_templates.py`, запись в `TEMPLATES`, ветка маппинга в
+`services/extraction_mapping.py` и тесты; миграция БД не нужна. Кастомные
+схемы от пользователя — future work. Пошагово:
+[guides/how-extraction-templates-work.md](guides/how-extraction-templates-work.md#как-расширить-добавить-5-й-шаблон).
+
+### Почему JSON/JSONB, а не отдельные таблицы под каждый шаблон?
+
+Отдельные таблицы требуют миграции на каждый новый шаблон и ломают «один
+движок», а EAV — тяжёл в запросах и не имеет типов. Гибрид `Task` + JSON
+payload + `template_type` + реестр Pydantic-схем даёт один движок и
+обратную совместимость. Подробнее:
+[adr/0016-extraction-templates.md](adr/0016-extraction-templates.md).
 
 ### Как добавить новую фичу?
 

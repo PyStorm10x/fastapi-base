@@ -17,6 +17,9 @@ from settings_app.schemas import (
     MaxBotSettingsRead,
     MaxBotSettingsSaved,
     MaxBotSettingsWrite,
+    TemplateInfo,
+    TemplateRead,
+    TemplateWrite,
 )
 from users_app.dependencies import get_current_user
 from users_app.models import User
@@ -73,5 +76,38 @@ async def write_max_settings(
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="MAX API error",
+        ) from exc
+    return MaxBotSettingsSaved()
+
+
+@router.get("/template", response_model=TemplateRead)
+async def read_template_settings(
+    current_user: CurrentUserDep,
+    session: SessionDep,
+) -> TemplateRead:
+    current = await services.get_extraction_template(
+        session, current_user.id
+    )
+    available = [
+        TemplateInfo(**item)
+        for item in services.list_available_templates()
+    ]
+    return TemplateRead(current=current, available=available)
+
+
+@router.put("/template", response_model=MaxBotSettingsSaved)
+async def write_template_settings(
+    payload: TemplateWrite,
+    current_user: CurrentUserDep,
+    session: SessionDep,
+) -> MaxBotSettingsSaved:
+    try:
+        await services.set_extraction_template(
+            session, current_user.id, payload.template
+        )
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unknown template: {payload.template}",
         ) from exc
     return MaxBotSettingsSaved()

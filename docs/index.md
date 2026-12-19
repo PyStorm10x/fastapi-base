@@ -1,6 +1,7 @@
 # Документация проекта «Голос → задача»
 
-Это точка входа в документацию. Проект принимает голосовые сообщения в MAX-боте,
+Это точка входа в документацию. Проект принимает в MAX-боте голосовые
+сообщения, текст, изображения (чеки) и документы (PDF, DOCX, TXT, CSV, XLSX),
 извлекает из них задачу через GigaChat и показывает её в веб-портале.
 Каждый пользователь портала подключает собственного MAX-бота.
 
@@ -13,7 +14,7 @@
 
 | Документ | О чём |
 |---|---|
-| [user-guide.md](user-guide.md) | Регистрация, подключение MAX-бота, отправка голосовых, работа со списком задач |
+| [user-guide.md](user-guide.md) | Регистрация, подключение MAX-бота, отправка голосовых, текста, изображений (чеков) и документов (PDF, DOCX, TXT, XLSX), работа со списком задач |
 | [faq.md](faq.md) | Частые вопросы пользователей и разработчиков |
 
 ### Я разработчик и хочу понять, как всё устроено
@@ -22,7 +23,12 @@
 |---|---|
 | [architecture.md](architecture.md) | Компоненты, диаграммы, ключевые решения |
 | [glossary.md](glossary.md) | Термины: JWT, webhook, ARQ, STT, LLM и другие |
-| [adr/README.md](adr/README.md) | 15 архитектурных решений (ADR) с контекстом и альтернативами |
+| [adr/README.md](adr/README.md) | 19 архитектурных решений (ADR) с контекстом и альтернативами |
+| [guides/how-extraction-templates-work.md](guides/how-extraction-templates-work.md) | Шаблоны извлечения: реестр, выбор, `template_type`/`extracted_data`, портал |
+| [guides/how-media-and-finance-work.md](guides/how-media-and-finance-work.md) | Медиа-вход (voice, text, image, document), `VisionProvider`, `DocumentProvider`, шаблон `finance` |
+| [adr/0017-multi-media-input.md](adr/0017-multi-media-input.md) | ADR-0017: мультимедийный вход — voice, text, image, document |
+| [adr/0018-finance-extraction.md](adr/0018-finance-extraction.md) | ADR-0018: шаблон извлечения «финансы» |
+| [adr/0019-document-parsing.md](adr/0019-document-parsing.md) | ADR-0019: парсинг документов (PDF, DOCX, TXT, CSV, XLSX) |
 | [guides/how-max-bot-works.md](guides/how-max-bot-works.md) | Webhook MAX, проверка секрета, формат update |
 | [guides/how-gigachat-works.md](guides/how-gigachat-works.md) | OAuth GigaChat, JSON-schema, промпт |
 | [guides/how-stt-works.md](guides/how-stt-works.md) | `STTProvider`, fallback-цепочка, `STTUnavailable` |
@@ -54,7 +60,7 @@
 | [api/README.md](api/README.md) | Обзор API, аутентификация, формат ошибок |
 | [api/auth.md](api/auth.md) | `/auth/register`, `/auth/login`, `/auth/me` |
 | [api/tasks.md](api/tasks.md) | `/tasks` CRUD |
-| [api/settings.md](api/settings.md) | `/settings/max` GET/PUT |
+| [api/settings.md](api/settings.md) | `/settings/max`, `/settings/template` GET/PUT |
 | [api/webhooks.md](api/webhooks.md) | `/webhooks/max/{user_id}` |
 | [api/websocket.md](api/websocket.md) | `/ws/tasks?token=<jwt>` |
 

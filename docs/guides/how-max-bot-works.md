@@ -196,10 +196,11 @@ reply` и ответ не отправляется.
 - **Новый тип вложения** (например, кружок/video_note): добавить значение в
   `_extract_audio` (`max_integration/webhook.py:59–64`) и убедиться, что
   `file_id` извлекается из `payload.token`.
-- **Обработка текстовых сообщений** (не только голосовых): в webhook
-  сейчас есть `stage=ignored reason=no_voice`; можно читать `body.text`,
-  создавать `VoiceMessage`-подобную запись или сразу `Task` с
-  `source=text`.
+- **Обработка текстовых сообщений**: с [ADR-0017](../adr/0017-multi-media-input.md)
+  текст принимается (`message_type="text"`, `text_content=message.body.text`);
+  воркер передаёт `text_content` в LLM без STT. Исторически (до ADR-0017)
+  текст игнорировался (`reason=no_voice`). См. [ADR-0017](../adr/0017-multi-media-input.md),
+  [how-media-and-finance-work.md](how-media-and-finance-work.md).
 - **Новое поле из MAX** (например, имя отправителя): добавить колонку в
   `voice_messages` (Alembic-миграция) и заполнять в `webhook.py`.
 

@@ -59,9 +59,10 @@ sequenceDiagram
     W->>S: transcribe(audio)
     S-->>W: transcript
     W->>DB: сохранить transcript в voice_messages
-    W->>G: chat/completions (json_schema, temperature=0), retry_async
-    G-->>W: TaskExtraction
-    W->>DB: INSERT tasks (UNIQUE voice_message_id)
+    W->>DB: user.extraction_template → get_template
+    W->>G: chat/completions (json_schema шаблона, temperature=0), retry_async
+    G-->>W: extraction (Pydantic-модель шаблона)
+    W->>DB: INSERT tasks (UNIQUE voice_message_id, template_type, extracted_data)
     W->>M: POST /messages (ответ пользователю)
     W->>R: SET voice:{mid} = done, task_id
     W->>R: PUBLISH ws:events {"user_id", "event": "task_created", "data"}
@@ -78,6 +79,32 @@ sequenceDiagram
 - публикация события — `worker.py` (строки 218–240) и `max_integration/events.py::build_event`;
 - рассылка по WebSocket — `main.py::_ws_event_handler` → `tasks_app/websocket.py::ConnectionManager.publish_local`.
 
+## Sequence: мультимедиа (text, image, document)
+
+```mermaid
+flowchart LR
+    M["MAX update"] --> WH["webhook<br/>text | image/photo | document/file"]
+    WH -->|"message_type + text_content / file_id / original_filename"| DB[("voice_messages")]
+    WH -->|enqueue process_voice| R["Redis / ARQ"]
+    R --> W["worker._process_voice"]
+    W -->|"text"| T1["transcript = text_content"]
+    W -->|"image"| G1["get_file → VisionProvider.extract_text"]
+    W -->|"document (.xls)"| X1["MSG_XLS_UNSUPPORTED → failed"]
+    W -->|"document"| G2["get_file → DocumentProvider.extract_text"]
+    W -->|"voice"| S1["get_file → STTProvider"]
+    T1 --> TR["transcript"]
+    G1 --> TR
+    G2 --> TR
+    S1 --> TR
+    TR --> LLM["llm.extract(transcript, template)"]
+    LLM --> T["Task (template_type, extracted_data)"]
+```
+
+Ветвление — в `worker.py::_process_voice`; общий хвост (LLM, `Task`, ответ в
+MAX, статус в Redis, `ws:events`) не меняется. Подробно —
+[guides/how-media-and-finance-work.md](guides/how-media-and-finance-work.md),
+[ADR-0017](adr/0017-multi-media-input.md).
+
 ## Компоненты
 
 | Компонент | Зачем | Где в коде | Связанные ADR |
@@ -86,11 +113,14 @@ sequenceDiagram
 | Аутентификация | Регистрация, логин, JWT, `get_current_user` | `users_app/`, `auth.py` | — |
 | Задачи | CRUD `/tasks`, фильтрация по `user_id`, soft-delete | `tasks_app/router.py`, `services.py`, `repository.py`, `models.py`, `schemas.py`, `dependencies.py` | [ADR-0002](adr/0002-sqlalchemy-2-async.md), [ADR-0015](adr/0015-soft-delete-tasks.md) |
 | Настройки MAX-бота | `GET/PUT /settings/max`, шифрование токенов, регистрация webhook у MAX | `settings_app/` | [ADR-0005](adr/0005-multitenancy-one-bot-per-user.md), [ADR-0007](adr/0007-fernet-encryption.md) |
-| Webhook MAX | Приём update, проверка секрета, запись `voice_messages`, постановка в ARQ | `max_integration/webhook.py` | [ADR-0008](adr/0008-idempotency-voice-message-id.md), [ADR-0013](adr/0013-503-on-arq-pool-none.md) |
+| Webhook MAX | Приём update (voice/text/image/document), проверка секрета, запись `voice_messages`, постановка в ARQ | `max_integration/webhook.py` | [ADR-0008](adr/0008-idempotency-voice-message-id.md), [ADR-0013](adr/0013-503-on-arq-pool-none.md), [ADR-0017](adr/0017-multi-media-input.md) |
 | MaxClient | HTTP-клиент MAX Bot API (`get_me`, `set_webhook`, `send_message`, `get_file`) | `max_integration/client.py` | [guides/how-max-bot-works.md](guides/how-max-bot-works.md) |
 | ARQ-воркер | Обработка голосового: скачивание, STT, LLM, создание задачи, ответ, событие WS | `worker.py` | [ADR-0003](adr/0003-arq-vs-celery.md) |
 | STT | Распознавание речи с fallback-цепочкой | `services/stt.py` | [ADR-0006](adr/0006-stt-provider-abstraction.md) |
-| LLM | Извлечение задачи из транскрипта через GigaChat | `services/llm.py` | [ADR-0014](adr/0014-gigachat-json-schema.md) |
+| Vision | OCR изображений (чеков): GigaChat Vision / Tesseract / Stub / Fallback | `services/vision.py` | [ADR-0017](adr/0017-multi-media-input.md) |
+| DocumentProvider | Парсинг документов: PDF (текст/OCR), DOCX, TXT/CSV, XLSX; fallback по расширению/mime | `services/document.py` | [ADR-0019](adr/0019-document-parsing.md) |
+| LLM | Извлечение по схеме шаблона через GigaChat (`extract(transcript, template)`) | `services/llm.py` | [ADR-0014](adr/0014-gigachat-json-schema.md), [ADR-0016](adr/0016-extraction-templates.md) |
+| Шаблоны извлечения | Реестр 5 Pydantic-схем, выбор в `/settings/template`, маппинг в базовые поля `Task` | `services/extraction_templates.py`, `services/extraction_mapping.py`, `settings_app/router.py` | [ADR-0016](adr/0016-extraction-templates.md), [ADR-0018](adr/0018-finance-extraction.md) |
 | Retry | Повтор транзиентных ошибок (3 попытки, `2**attempt`) | `services/retry.py` | [guides/how-arq-works.md](guides/how-arq-works.md) |
 | Redis | Очередь ARQ, Pub/Sub `ws:events`, статусы `voice:{mid}` (TTL 1 час) | `redis_db.py`, `services/voice_status.py`, `max_integration/events.py` | [ADR-0004](adr/0004-redis-single-instance.md) |
 | WebSocket | Соединения портала, рассылка событий по `user_id` | `tasks_app/websocket.py`, `max_integration/events.py` | [ADR-0004](adr/0004-redis-single-instance.md), [ADR-0009](adr/0009-websocket-auth-query-param.md) |
@@ -127,8 +157,23 @@ sequenceDiagram
 7. **WebSocket через Redis Pub/Sub.** Воркер — отдельный процесс, поэтому
    событие о задаче публикуется в `ws:events`, а FastAPI пересылает его
    подключённым сокетам своего `user_id`. Аутентификация WS — `?token=<jwt>`
-   (осознанный trade-off). См. [ADR-0004](adr/0004-redis-single-instance.md),
-   [ADR-0009](adr/0009-websocket-auth-query-param.md).
+    (осознанный trade-off). См. [ADR-0004](adr/0004-redis-single-instance.md),
+    [ADR-0009](adr/0009-websocket-auth-query-param.md).
+8. **Сменные шаблоны извлечения.** `Task` остаётся контейнером с базовыми
+   полями, а полный payload LLM хранится в `tasks.extracted_data` (JSON)
+   рядом с `template_type`; реестр схем — в `services/extraction_templates.py`,
+   выбор пользователя — `users.extraction_template` (`GET/PUT
+   /settings/template`). См. [ADR-0016](adr/0016-extraction-templates.md).
+9. **Один движок для всех типов входа.** `voice_messages.message_type`
+   (`voice` | `text` | `image` | `document`) и ветвление в воркере сводят
+   голос, текст, изображения и документы к одному `transcript`; OCR и парсинг
+   вынесены в `VisionProvider` и `DocumentProvider`. См.
+   [ADR-0017](adr/0017-multi-media-input.md),
+   [ADR-0019](adr/0019-document-parsing.md).
+10. **Шаблон «финансы».** Доходы и расходы — отдельный шаблон
+    `FinanceExtraction(items)` в одной записи `Task` (JSON `extracted_data`),
+    в портале — таблица операций. См.
+    [ADR-0018](adr/0018-finance-extraction.md).
 
 ## Что было бы, если...
 
@@ -178,4 +223,10 @@ redis-cli get 'voice:<max_message_id>'
 - [guides/how-websocket-works.md](guides/how-websocket-works.md)
 - [guides/how-idempotency-works.md](guides/how-idempotency-works.md)
 - [guides/how-multitenancy-works.md](guides/how-multitenancy-works.md)
+- [guides/how-extraction-templates-work.md](guides/how-extraction-templates-work.md)
+- [guides/how-media-and-finance-work.md](guides/how-media-and-finance-work.md)
+- [adr/0016-extraction-templates.md](adr/0016-extraction-templates.md)
+- [adr/0017-multi-media-input.md](adr/0017-multi-media-input.md)
+- [adr/0018-finance-extraction.md](adr/0018-finance-extraction.md)
+- [adr/0019-document-parsing.md](adr/0019-document-parsing.md)
 - [README.md](../README.md) — витрина проекта

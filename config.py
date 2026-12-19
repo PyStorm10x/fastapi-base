@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     stt_provider: str = "stub"
     salute_api_key: str = ""
 
+    # Vision
+    vision_provider: str = "stub"
+
+    # Document
+    document_provider: str = "auto"
+
     # MAX
     max_api_base_url: str = "https://botapi.max.ru"
     max_webhook_base_url: str = "https://your-domain.example"

@@ -12,6 +12,16 @@ from max_integration.client import MaxClient
 from max_integration.events import WS_CHANNEL, build_event
 from max_integration.models import VoiceMessage
 from services.crypto import decrypt
+from services.document import (
+    DocumentProvider,
+    DocumentUnavailable,
+    get_document_provider,
+)
+from services.extraction_mapping import map_to_task_fields
+from services.extraction_templates import (
+    ExtractionTemplate,
+    get_template,
+)
 from services.llm import (
     NOT_RECOGNIZED_TITLE,
     GigaChatClient,
@@ -20,18 +30,28 @@ from services.llm import (
 from services.logging import request_id_var, setup_logging
 from services.retry import retry_async
 from services.stt import STTProvider, STTUnavailable, get_stt_provider
+from services.vision import (
+    VisionProvider,
+    VisionUnavailable,
+    get_vision_provider,
+)
 from services.voice_status import set_voice_status
 from settings_app import services as settings_services
 from tasks_app import repository as tasks_repository
 from tasks_app.models import Task, TaskSource, TaskStatus
+from users_app.models import User
 
 logger = logging.getLogger(__name__)
 
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
+MAX_DOCUMENT_SIZE_BYTES = 20 * 1024 * 1024
 
 MSG_RETRY = "Не смог обработать голосовое, попробуйте ещё раз"
 MSG_NOT_RECOGNIZED = (
     "Не смог распознать задачу, попробуйте переформулировать"
+)
+MSG_XLS_UNSUPPORTED = (
+    "XLS не поддерживается, пришлите файл в формате XLSX"
 )
 
 
@@ -51,6 +71,39 @@ async def _send_reply(
         await max_client.send_message(bot_token, chat_id, text)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Failed to send MAX reply: %s", type(exc).__name__)
+
+
+def _build_reply(
+    extraction: Any,
+    template: ExtractionTemplate,
+    fields: dict[str, Any],
+) -> str:
+    if template.name == "task":
+        if extraction.title == NOT_RECOGNIZED_TITLE:
+            return MSG_NOT_RECOGNIZED
+        due = (
+            extraction.due_at.isoformat()
+            if extraction.due_at
+            else "не указан"
+        )
+        return f"Задача создана: {extraction.title}, срок: {due}"
+    if template.name == "crm_activity":
+        return (
+            f"CRM-активность сохранена: {extraction.company_name}"
+            f" — {extraction.next_action}"
+        )
+    if template.name == "field_report":
+        return f"Отчёт сохранён: {fields['title']}"
+    if template.name == "shift_handover":
+        return (
+            f"Передача смены сохранена: {extraction.shift_status}"
+        )
+    if template.name == "finance":
+        # fields["title"] уже содержит finance-формулировку из ФАЗЫ 1:
+        # «Расход: 3500 RUB» для одной операции или
+        # «Финансы: N операций» для нескольких.
+        return fields["title"]
+    return f"Сохранено: {template.title_ru}"
 
 
 async def process_voice(
@@ -102,64 +155,270 @@ async def _process_voice(
             return
 
         bot_token = decrypt(bot.bot_token_encrypted)
+        vision_provider: VisionProvider = ctx["vision_provider"]
+        document_provider: DocumentProvider = ctx["document_provider"]
 
-        # 1. Скачивание аудио из MAX
-        try:
-            file_bytes = await retry_async(
-                lambda: max_client.get_file(bot_token, voice.file_id)
+        # 1. Получить transcript в зависимости от message_type
+        transcript: str
+        if voice.message_type == "text":
+            if not voice.text_content or not voice.text_content.strip():
+                logger.error(
+                    "voice_message_id=%s stage=text_empty",
+                    voice_message_id,
+                )
+                await _set_voice_status(
+                    redis, voice.max_message_id, "failed"
+                )
+                await _send_reply(
+                    max_client, bot_token, voice.chat_id, MSG_RETRY
+                )
+                return
+            transcript = voice.text_content
+        elif voice.message_type == "image":
+            try:
+                file_bytes = await retry_async(
+                    lambda: max_client.get_file(bot_token, voice.file_id)
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.error(
+                    "voice_message_id=%s stage=image_download_failed "
+                    "error=%s",
+                    voice_message_id,
+                    type(exc).__name__,
+                )
+                await _set_voice_status(
+                    redis, voice.max_message_id, "failed"
+                )
+                await _send_reply(
+                    max_client, bot_token, voice.chat_id, MSG_RETRY
+                )
+                return
+            if len(file_bytes) > MAX_FILE_SIZE_BYTES:
+                logger.warning(
+                    "voice_message_id=%s image_too_large", voice_message_id
+                )
+                await _set_voice_status(
+                    redis, voice.max_message_id, "failed"
+                )
+                await _send_reply(
+                    max_client, bot_token, voice.chat_id, MSG_RETRY
+                )
+                return
+            try:
+                transcript = await retry_async(
+                    lambda: vision_provider.extract_text(
+                        file_bytes, "image/jpeg"
+                    )
+                )
+            except VisionUnavailable as exc:
+                logger.error(
+                    "voice_message_id=%s stage=vision_failed error=%s",
+                    voice_message_id,
+                    type(exc).__name__,
+                )
+                await _set_voice_status(
+                    redis, voice.max_message_id, "failed"
+                )
+                await _send_reply(
+                    max_client, bot_token, voice.chat_id, MSG_RETRY
+                )
+                return
+            except Exception as exc:  # noqa: BLE001
+                logger.error(
+                    "voice_message_id=%s stage=vision_failed error=%s",
+                    voice_message_id,
+                    type(exc).__name__,
+                )
+                await _set_voice_status(
+                    redis, voice.max_message_id, "failed"
+                )
+                await _send_reply(
+                    max_client, bot_token, voice.chat_id, MSG_RETRY
+                )
+                return
+        elif voice.message_type == "document":
+            # XLS (старый формат) — осознанно не поддерживаем,
+            # отдельное сообщение (без Task).
+            filename_lower = (voice.original_filename or "").lower()
+            if filename_lower.endswith(".xls"):
+                logger.info(
+                    "voice_message_id=%s stage=xls_unsupported",
+                    voice_message_id,
+                )
+                await _set_voice_status(
+                    redis, voice.max_message_id, "failed"
+                )
+                await _send_reply(
+                    max_client,
+                    bot_token,
+                    voice.chat_id,
+                    MSG_XLS_UNSUPPORTED,
+                )
+                return
+            try:
+                file_bytes = await retry_async(
+                    lambda: max_client.get_file(bot_token, voice.file_id)
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.error(
+                    "voice_message_id=%s stage=document_download_failed "
+                    "error=%s",
+                    voice_message_id,
+                    type(exc).__name__,
+                )
+                await _set_voice_status(
+                    redis, voice.max_message_id, "failed"
+                )
+                await _send_reply(
+                    max_client, bot_token, voice.chat_id, MSG_RETRY
+                )
+                return
+            if len(file_bytes) > MAX_DOCUMENT_SIZE_BYTES:
+                logger.warning(
+                    "voice_message_id=%s document_too_large",
+                    voice_message_id,
+                )
+                await _set_voice_status(
+                    redis, voice.max_message_id, "failed"
+                )
+                await _send_reply(
+                    max_client, bot_token, voice.chat_id, MSG_RETRY
+                )
+                return
+            try:
+                transcript = await retry_async(
+                    lambda: document_provider.extract_text(
+                        file_bytes,
+                        voice.original_filename or "",
+                        "application/octet-stream",
+                    )
+                )
+            except DocumentUnavailable as exc:
+                logger.error(
+                    "voice_message_id=%s stage=document_failed error=%s",
+                    voice_message_id,
+                    type(exc).__name__,
+                )
+                await _set_voice_status(
+                    redis, voice.max_message_id, "failed"
+                )
+                await _send_reply(
+                    max_client, bot_token, voice.chat_id, MSG_RETRY
+                )
+                return
+            except Exception as exc:  # noqa: BLE001
+                logger.error(
+                    "voice_message_id=%s stage=document_failed error=%s",
+                    voice_message_id,
+                    type(exc).__name__,
+                )
+                await _set_voice_status(
+                    redis, voice.max_message_id, "failed"
+                )
+                await _send_reply(
+                    max_client, bot_token, voice.chat_id, MSG_RETRY
+                )
+                return
+        else:  # voice (default) — существующий flow, не меняем
+            # 1. Скачивание аудио из MAX
+            try:
+                file_bytes = await retry_async(
+                    lambda: max_client.get_file(bot_token, voice.file_id)
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.error(
+                    "voice_message_id=%s stage=download_failed error=%s",
+                    voice_message_id,
+                    type(exc).__name__,
+                )
+                await _set_voice_status(
+                    redis, voice.max_message_id, "failed"
+                )
+                await _send_reply(
+                    max_client, bot_token, voice.chat_id, MSG_RETRY
+                )
+                return
+
+            if len(file_bytes) > MAX_FILE_SIZE_BYTES:
+                logger.warning(
+                    "voice_message_id=%s too large: %s bytes",
+                    voice_message_id,
+                    len(file_bytes),
+                )
+                await _set_voice_status(
+                    redis, voice.max_message_id, "failed"
+                )
+                await _send_reply(
+                    max_client, bot_token, voice.chat_id, MSG_RETRY
+                )
+                return
+
+            # 2. STT (fallback внутри провайдера; не retryable)
+            logger.info(
+                "voice_message_id=%s stage=stt_start", voice_message_id
             )
-        except Exception as exc:  # noqa: BLE001
+            try:
+                transcript = await stt.transcribe(
+                    file_bytes, "audio/ogg"
+                )
+            except STTUnavailable as exc:
+                logger.error(
+                    "voice_message_id=%s stage=stt_failed error=%s",
+                    voice_message_id,
+                    type(exc).__name__,
+                )
+                await _set_voice_status(
+                    redis, voice.max_message_id, "failed"
+                )
+                await _send_reply(
+                    max_client, bot_token, voice.chat_id, MSG_RETRY
+                )
+                return
+            logger.info(
+                "voice_message_id=%s stage=stt_done transcript_len=%s",
+                voice_message_id,
+                len(transcript),
+            )
+
+        # Защита от провайдеров, вернувших пустоту вместо исключения
+        if not transcript or not transcript.strip():
             logger.error(
-                "voice_message_id=%s stage=download_failed error=%s",
+                "voice_message_id=%s stage=transcript_empty",
                 voice_message_id,
-                type(exc).__name__,
             )
             await _set_voice_status(redis, voice.max_message_id, "failed")
             await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
             return
-
-        if len(file_bytes) > MAX_FILE_SIZE_BYTES:
-            logger.warning(
-                "voice_message_id=%s too large: %s bytes",
-                voice_message_id,
-                len(file_bytes),
-            )
-            await _set_voice_status(redis, voice.max_message_id, "failed")
-            await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
-            return
-
-        # 2. STT (fallback внутри провайдера; не retryable)
-        logger.info(
-            "voice_message_id=%s stage=stt_start", voice_message_id
-        )
-        try:
-            transcript = await stt.transcribe(file_bytes, "audio/ogg")
-        except STTUnavailable as exc:
-            logger.error(
-                "voice_message_id=%s stage=stt_failed error=%s",
-                voice_message_id,
-                type(exc).__name__,
-            )
-            await _set_voice_status(redis, voice.max_message_id, "failed")
-            await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
-            return
-        logger.info(
-            "voice_message_id=%s stage=stt_done transcript_len=%s",
-            voice_message_id,
-            len(transcript),
-        )
 
         # Транскрипт сохраняем до LLM, чтобы не потерять при падении LLM
+        # (для text/image/document — тоже, для аудита).
         voice.transcript = transcript
         await session.commit()
 
-        # 3. LLM с retry (только retryable)
+        # 3. Выбор шаблона извлечения пользователя
+        user = await session.get(User, voice.user_id)
+        template_name = user.extraction_template if user else "task"
+        try:
+            template = get_template(template_name)
+        except KeyError as exc:
+            logger.error(
+                "voice_message_id=%s stage=template_failed error=%s",
+                voice_message_id,
+                type(exc).__name__,
+            )
+            await _set_voice_status(redis, voice.max_message_id, "failed")
+            await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
+            return
+
+        # 4. LLM с retry (только retryable)
         logger.info(
-            "voice_message_id=%s stage=llm_start", voice_message_id
+            "voice_message_id=%s stage=llm_start template=%s",
+            voice_message_id,
+            template.name,
         )
         try:
             extraction = await retry_async(
-                lambda: llm.extract_task(transcript)
+                lambda: llm.extract(transcript, template)
             )
         except Exception as exc:  # noqa: BLE001
             logger.error(
@@ -174,14 +433,18 @@ async def _process_voice(
             "voice_message_id=%s stage=llm_done", voice_message_id
         )
 
-        # 4. Создание задачи (идемпотентно через UNIQUE voice_message_id)
+        # 5. Маппинг в базовые поля Task и создание задачи
+        #    (идемпотентно через UNIQUE voice_message_id)
+        fields = map_to_task_fields(extraction, template.name)
         task = Task(
             user_id=voice.user_id,
             voice_message_id=voice_message_id,
-            title=extraction.title,
-            description=extraction.description,
-            due_at=extraction.due_at,
-            assignee=extraction.assignee,
+            title=fields["title"],
+            description=fields["description"],
+            due_at=fields["due_at"],
+            assignee=fields["assignee"],
+            template_type=template.name,
+            extracted_data=extraction.model_dump(mode="json"),
             source=TaskSource.voice,
             status=TaskStatus.open,
         )
@@ -197,12 +460,8 @@ async def _process_voice(
             )
             return
 
-        # 5. Ответ в MAX
-        if extraction.title == NOT_RECOGNIZED_TITLE:
-            reply = MSG_NOT_RECOGNIZED
-        else:
-            due = extraction.due_at.isoformat() if extraction.due_at else "не указан"
-            reply = f"Задача создана: {extraction.title}, срок: {due}"
+        # 6. Ответ в MAX
+        reply = _build_reply(extraction, template, fields)
         await _send_reply(max_client, bot_token, voice.chat_id, reply)
         logger.info(
             "voice_message_id=%s task_id=%s stage=reply_sent",
@@ -210,12 +469,12 @@ async def _process_voice(
             task.id,
         )
 
-        # 6. Статус в Redis
+        # 7. Статус в Redis
         await _set_voice_status(
             redis, voice.max_message_id, "done", task_id=task.id
         )
 
-        # 7. WebSocket-событие через Redis Pub/Sub (ws:events)
+        # 8. WebSocket-событие через Redis Pub/Sub (ws:events)
         try:
             if redis is not None:
                 payload = build_event(
@@ -231,6 +490,7 @@ async def _process_voice(
                             task.due_at.isoformat() if task.due_at else None
                         ),
                         "created_at": task.created_at.isoformat(),
+                        "template_type": task.template_type,
                     },
                 )
                 await redis.publish(WS_CHANNEL, payload)
@@ -251,6 +511,12 @@ async def startup(ctx: dict[str, Any]) -> None:
     ctx["max_client"] = MaxClient(http_client=ctx["http_client"])
     ctx["llm_client"] = GigaChatClient(http_client=ctx["http_client"])
     ctx["stt_provider"] = get_stt_provider(http_client=ctx["http_client"])
+    ctx["vision_provider"] = get_vision_provider(
+        http_client=ctx["http_client"]
+    )
+    ctx["document_provider"] = get_document_provider(
+        vision_provider=ctx["vision_provider"],
+    )
     try:
         ctx["redis"] = Redis.from_url(settings.redis_url, decode_responses=True)
     except Exception as exc:  # noqa: BLE001

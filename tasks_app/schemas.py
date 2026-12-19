@@ -31,6 +31,8 @@ class TaskRead(BaseModel):
     description: str | None
     due_at: datetime | None
     assignee: str | None
+    template_type: str = "task"
+    extracted_data: dict | None = None
     status: TaskStatus
     source: TaskSource
     created_at: datetime

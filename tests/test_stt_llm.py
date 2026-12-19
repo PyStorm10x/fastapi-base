@@ -10,7 +10,10 @@ import worker
 from max_integration.client import MaxClient
 from max_integration.models import VoiceMessage
 from services.crypto import encrypt
+from services.document import StubDocumentProvider
+from services.extraction_templates import TEMPLATES
 from services.llm import (
+    GigaChatClient,
     LLMInvalidResponse,
     LLMUnavailable,
     StubLLMClient,
@@ -24,6 +27,7 @@ from services.stt import (
     STTUnavailable,
     StubProvider,
 )
+from services.vision import StubProvider as VisionStubProvider
 from settings_app.models import MaxBot
 from tasks_app.models import Task
 from users_app.models import User
@@ -72,7 +76,7 @@ class FlakyLLM:
         self.failures = list(failures)
         self.calls = 0
 
-    async def extract_task(self, transcript: str) -> TaskExtraction:
+    async def extract(self, transcript: str, template) -> TaskExtraction:
         self.calls += 1
         if self.failures:
             raise self.failures.pop(0)
@@ -122,13 +126,23 @@ async def worker_env(db_engine):
     return factory
 
 
-def _ctx(factory, max_client=None, stt=None, llm=None, redis=None):
+def _ctx(
+    factory,
+    max_client=None,
+    stt=None,
+    llm=None,
+    redis=None,
+    vision=None,
+    document=None,
+):
     return {
         "session_factory": factory,
         "max_client": max_client or FakeMaxClient(),
         "stt_provider": stt or StubProvider(),
         "llm_client": llm or StubLLMClient(),
         "redis": redis if redis is not None else FakeRedis(),
+        "vision_provider": vision or VisionStubProvider(),
+        "document_provider": document or StubDocumentProvider(),
     }
 
 
@@ -138,7 +152,7 @@ def test_stub_provider_and_llm_deterministic():
     stt = StubProvider()
     assert asyncio.run(stt.transcribe(b"x", "audio/ogg")) == STUB_TRANSCRIPT
     llm = StubLLMClient()
-    result = asyncio.run(llm.extract_task("t"))
+    result = asyncio.run(llm.extract("t", TEMPLATES["task"]))
     assert result.title == "Позвонить Ивану"
 
 
@@ -241,6 +255,85 @@ async def test_secrets_not_logged(worker_env, caplog):
     assert "bot-token" not in joined
     assert "hook-secret" not in joined
     assert STUB_TRANSCRIPT not in joined
+
+
+_GIGACHAT_PAYLOADS = {
+    "task": {"title": "Задача"},
+    "crm_activity": {
+        "company_name": "ООО Ромашка",
+        "next_action": "Позвонить",
+    },
+    "field_report": {
+        "report_type": ["other"],
+        "expenses": [],
+        "incidents": [],
+    },
+    "shift_handover": {"shift_status": "unknown"},
+}
+
+
+def _gigachat_client(content, captured):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth"):
+            return httpx.Response(200, json={"access_token": "tok"})
+        captured.append(request)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": content}}]},
+        )
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    client = GigaChatClient(http_client=http, credentials="c")
+    return client, http
+
+
+@pytest.mark.parametrize("name", sorted(_GIGACHAT_PAYLOADS))
+async def test_gigachat_extract_for_each_template(name):
+    import json as _json
+
+    template = TEMPLATES[name]
+    captured: list[httpx.Request] = []
+    client, http = _gigachat_client(
+        _json.dumps(_GIGACHAT_PAYLOADS[name]), captured
+    )
+    try:
+        result = await client.extract("транскрипт", template)
+    finally:
+        await http.aclose()
+
+    assert isinstance(result, template.model_class)
+    assert captured
+    body = _json.loads(captured[0].content)
+    assert body["temperature"] == 0
+    assert body["response_format"]["type"] == "json_schema"
+    assert (
+        body["response_format"]["json_schema"]["schema"]
+        == template.json_schema
+    )
+    assert template.name in body["messages"][1]["content"]
+
+
+async def test_gigachat_extract_invalid_json_raises():
+    captured: list[httpx.Request] = []
+    client, http = _gigachat_client("not a json", captured)
+    try:
+        with pytest.raises(LLMInvalidResponse):
+            await client.extract("t", TEMPLATES["task"])
+    finally:
+        await http.aclose()
+
+
+async def test_gigachat_extract_extra_field_raises():
+    import json as _json
+
+    captured: list[httpx.Request] = []
+    content = _json.dumps({"title": "x", "extra": "y"})
+    client, http = _gigachat_client(content, captured)
+    try:
+        with pytest.raises(LLMInvalidResponse):
+            await client.extract("t", TEMPLATES["task"])
+    finally:
+        await http.aclose()
 
 
 async def test_max_client_uses_authorization_header():

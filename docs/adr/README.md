@@ -4,7 +4,7 @@ ADR (Architecture Decision Record) фиксирует одно принятое 
 само решение, последствия и рассмотренные альтернативы. Записи иммутабельны:
 если решение пересматривается — создаётся новый ADR со статусом
 `Supersedes ADR-XXXX`, а старый получает `Superseded by ADR-YYYY`.
-Все 15 решений ниже имеют статус **Accepted**.
+Все 19 решений ниже имеют статус **Accepted**.
 
 ## Индекс
 
@@ -25,6 +25,10 @@ ADR (Architecture Decision Record) фиксирует одно принятое 
 | [0013](0013-503-on-arq-pool-none.md) | 503 при `arq_pool=None` | Accepted | 2026-12-17 | Webhook отвечает 503, а не теряет событие молча, если Redis недоступен |
 | [0014](0014-gigachat-json-schema.md) | GigaChat JSON-schema `response_format` | Accepted | 2026-12-17 | Модель возвращает задачу по схеме, `temperature=0`, retry на невалидный JSON |
 | [0015](0015-soft-delete-tasks.md) | Soft-delete для задач | Accepted | 2026-12-17 | `DELETE /tasks/{id}` переводит задачу в статус `cancelled` |
+| [0016](0016-extraction-templates.md) | Шаблоны извлечения (extraction templates) | Accepted | 2026-12-18 | Гибрид `Task` + JSON payload + `template_type` + реестр из 4 Pydantic-схем |
+| [0017](0017-multi-media-input.md) | Мультимедийный вход — voice, text, image, document | Accepted | 2026-12-19 | `message_type` в `voice_messages`, `VisionProvider`, ветвление воркера по типу входа |
+| [0018](0018-finance-extraction.md) | Шаблон извлечения «финансы» | Accepted | 2026-12-19 | `FinanceExtraction(items)` — доходы и расходы одной записью `Task`, таблица в портале |
+| [0019](0019-document-parsing.md) | Парсинг документов (PDF, DOCX, TXT, CSV, XLSX) | Accepted | 2026-12-19 | `DocumentProvider` с fallback-маршрутизацией, PDF-OCR через vision, XLS осознанно не поддержан |
 
 ## Связанные документы
 

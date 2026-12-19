@@ -4,10 +4,13 @@
 
 `POST /webhooks/max/{user_id}` — публичный эндпоинт, на который MAX
 присылает события сообщений. Защищён заголовком `X-Max-Bot-Api-Secret`
-(сравнение через `hmac.compare_digest`). Голосовое вложение сохраняется в
-`voice_messages` (идемпотентно по `max_message_id`) и ставится в очередь ARQ;
-ответ — `{"ok": true}`. Если очередь недоступна, возвращается `503`, чтобы
-MAX повторил доставку.
+(сравнение через `hmac.compare_digest`). Принимает голос (`audio`/`voice`),
+изображения (`image`/`photo`), документы (`document`/`file`) и текст
+(`message.body.text`). Сообщение сохраняется в `voice_messages` с
+`message_type` (`voice` | `text` | `image` | `document`), идемпотентно по
+`max_message_id`, и ставится в очередь ARQ; ответ — `{"ok": true}`. Если
+очередь недоступна, возвращается `503`, чтобы MAX повторил доставку.
+Подробнее — в [guides/how-media-and-finance-work.md](../guides/how-media-and-finance-work.md).
 
 ## Аутентификация
 
@@ -37,6 +40,8 @@ MAX повторил доставку.
 
 **Формат update от MAX** (поля, которые читает код):
 
+Голосовое:
+
 ```json
 {
   "update_type": "message_created",
@@ -60,24 +65,107 @@ MAX повторил доставку.
 }
 ```
 
+Текст:
+
+```json
+{
+  "update_type": "message_created",
+  "message": {
+    "sender": {"user_id": 111},
+    "recipient": {"chat_id": 222},
+    "body": {
+      "mid": "mid-text-1",
+      "text": "Купил цемент 3500 рублей, Леруа, наличные"
+    }
+  }
+}
+```
+
+Изображение (чек):
+
+```json
+{
+  "update_type": "message_created",
+  "message": {
+    "sender": {"user_id": 111},
+    "recipient": {"chat_id": 222},
+    "body": {
+      "mid": "mid-img-1",
+      "attachments": [
+        {
+          "type": "image",
+          "payload": {"token": "<image token>", "url": "https://..."}
+        }
+      ]
+    }
+  }
+}
+```
+
+Документ:
+
+```json
+{
+  "update_type": "message_created",
+  "message": {
+    "sender": {"user_id": 111},
+    "recipient": {"chat_id": 222},
+    "body": {
+      "mid": "mid-doc-1",
+      "attachments": [
+        {
+          "type": "document",
+          "payload": {
+            "token": "<file token>",
+            "url": "https://...",
+            "filename": "check.pdf"
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
 Что использует код:
 - `update_type` — обрабатывается только `message_created`; остальные типы
-  игнорируются с `200 {"ok": true}` (`строки 94–98`);
+  игнорируются с `200 {"ok": true}` (`stage=ignored reason=update_type`);
 - `message.body.mid` → `max_message_id`; отсутствие → **400**
   `Invalid update: missing message mid`;
-- `message.body.attachments[]` — ищется вложение с `type` `audio` или `voice`
-  (`_extract_audio`, строки 59–64); если нет — `200 {"ok": true}` (сообщение
-  не голосовое);
-- `attachment.payload.size` — если передан и `> 10 МБ` (`MAX_FILE_SIZE_BYTES`,
-  строка 20), событие игнорируется с `200 {"ok": true}`; в MAX API в
-  `payload` обычно только `{url, token}`, тогда размер проверяет воркер при
-  скачивании (`worker.py:121–129`);
-- `attachment.payload.token` (или `url`, если `token` нет) → `voice_messages.file_id`;
-  отсутствие → **400** `Invalid update: missing audio file id`;
+- `message.body.attachments[]` — `_extract_media` ищет поддерживаемое
+  вложение с приоритетом **`audio`/`voice` > `image`/`photo` >
+  `document`/`file`**. Если вложений нет — обрабатывается
+  `message.body.text` (текст уступает вложению);
+- **голос** (`audio`/`voice`) → `message_type="voice"`;
+- **изображение** (`image`, алиас `photo`) → `message_type="image"`,
+  `file_id = payload.token or payload.url`, лимит 10 MB
+  (`MAX_FILE_SIZE_BYTES`);
+- **документ** (`document`, алиас `file`) → `message_type="document"`,
+  `file_id = payload.token or payload.url`; `original_filename` — первое
+  непустое из `payload.filename` / `name` / `title` (в MAX docs поле
+  `filename` не задокументировано), иначе `null`; лимит 20 MB
+  (`MAX_DOCUMENT_SIZE_BYTES`); расширения
+  `pdf, docx, txt, csv, xlsx, xls` (`SUPPORTED_DOCUMENT_EXTENSIONS`);
+  известное неподдерживаемое расширение (`.exe`, `.zip`) → `200 ignored`
+  (`reason=unsupported_document`); `.xls` webhook принимает, а воркер
+  отклоняет с `MSG_XLS_UNSUPPORTED` («XLS не поддерживается, пришлите файл в
+  формате XLSX») — см. [ADR-0019](../adr/0019-document-parsing.md);
+- **текст** (`body.text`) — только при отсутствии вложений:
+  `message_type="text"`, `text_content = str(body.text)`, `file_id = null`.
+  `body.text` отсутствует (`null`) → `200 ignored`
+  (`reason=no_supported_media`); пустая/пробельная строка → **400**
+  `Invalid update: empty text`; длина `> 4096` (`MAX_TEXT_LENGTH`) → **400**
+  `Invalid update: text too long`;
+- `attachment.payload.size` — если передан и превышает лимит (10 MB для
+  voice/image, 20 MB для document), событие игнорируется с `200 {"ok": true}`
+  (`reason=file_too_large`); в MAX API в `payload` обычно только
+  `{url, token}`, тогда размер проверяет воркер при скачивании;
+- отсутствие `token`/`url` у выбранного вложения → **400**
+  `Invalid update: missing attachment file id`;
 - `message.recipient.chat_id`, иначе `message.sender.user_id` → `voice_messages.chat_id`
   (куда отвечать в MAX);
 - в `worker.py` при скачивании `get_file(bot_token, file_id)` передаёт
-  `file_id` в путь `/files/{file_id}` (`max_integration/client.py:87–93`) —
+  `file_id` в путь `/files/{file_id}` (`max_integration/client.py`) —
   для MAX это `token` вложения.
 
 **Идемпотентность при дубликате** (`строки 146–186`):
@@ -100,8 +188,12 @@ MAX повторил доставку.
 {"ok": true}
 ```
 
-Возвращается также для игнорируемых событий (не `message_created`, без
-аудио, файл слишком большой, дубликат уже обработанной задачи).
+Возвращается также для игнорируемых событий: не `message_created`
+(`reason=update_type`), нет ни вложения, ни текста (`reason=no_supported_media`),
+неподдерживаемое расширение документа (`reason=unsupported_document`), файл
+слишком большой (`reason=file_too_large`), дубликат уже обработанной задачи
+(`reason=duplicate`). Причина пишется в лог (`stage=ignored reason=...`), в
+теле ответа остаётся только `{"ok": true}`.
 
 **Ошибки:**
 
@@ -109,7 +201,9 @@ MAX повторил доставку.
 |---|---|---|
 | 400 | Невалидный JSON / не объект | `{"detail": "Invalid JSON"}` |
 | 400 | Нет `message.body.mid` | `{"detail": "Invalid update: missing message mid"}` |
-| 400 | Нет `token`/`url` у аудио-вложения | `{"detail": "Invalid update: missing audio file id"}` |
+| 400 | Нет `token`/`url` у вложения | `{"detail": "Invalid update: missing attachment file id"}` |
+| 400 | Пустой/пробельный текст | `{"detail": "Invalid update: empty text"}` |
+| 400 | Текст длиннее 4096 символов | `{"detail": "Invalid update: text too long"}` |
 | 403 | Бот неактивен | `{"detail": "Bot is inactive"}` |
 | 403 | Нет заголовка `X-Max-Bot-Api-Secret` | `{"detail": "Missing secret"}` |
 | 403 | Неверный секрет / ошибка расшифровки | `{"detail": "Invalid secret"}` |
@@ -146,11 +240,14 @@ curl -X POST http://localhost:8000/webhooks/max/1 \
 
 ## Что происходит после 200
 
-Дальнейшую обработку делает ARQ-воркер: `worker.py::process_voice` →
-скачивание аудио → STT → LLM → `INSERT tasks` → ответ в MAX → статус в Redis
-→ `PUBLISH ws:events`. Подробно — в
-[guides/how-max-bot-works.md](../guides/how-max-bot-works.md) и
-[guides/how-arq-works.md](../guides/how-arq-works.md).
+Дальнейшую обработку делает ARQ-воркер `worker.py::process_voice`:
+ветвление по `message_type` (text → `text_content`; image → скачивание →
+vision; document → `.xls` → отказ, иначе скачивание → document_provider;
+voice → скачивание → STT) → `transcript` → LLM → `INSERT tasks` → ответ в
+MAX → статус в Redis → `PUBLISH ws:events`. Подробно — в
+[guides/how-max-bot-works.md](../guides/how-max-bot-works.md),
+[guides/how-arq-works.md](../guides/how-arq-works.md) и
+[guides/how-media-and-finance-work.md](../guides/how-media-and-finance-work.md).
 
 ## Связанные документы
 
@@ -158,6 +255,9 @@ curl -X POST http://localhost:8000/webhooks/max/1 \
 - [settings.md](settings.md) — регистрация webhook через `PUT /settings/max`
 - [../guides/how-max-bot-works.md](../guides/how-max-bot-works.md)
 - [../guides/how-idempotency-works.md](../guides/how-idempotency-works.md)
+- [../guides/how-media-and-finance-work.md](../guides/how-media-and-finance-work.md)
 - [../adr/0008-idempotency-voice-message-id.md](../adr/0008-idempotency-voice-message-id.md)
 - [../adr/0013-503-on-arq-pool-none.md](../adr/0013-503-on-arq-pool-none.md)
+- [../adr/0017-multi-media-input.md](../adr/0017-multi-media-input.md)
+- [../adr/0019-document-parsing.md](../adr/0019-document-parsing.md)
 - [../operations/troubleshooting.md](../operations/troubleshooting.md)

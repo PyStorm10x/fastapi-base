@@ -16,3 +16,18 @@ class MaxBotSettingsWrite(BaseModel):
 
 class MaxBotSettingsSaved(BaseModel):
     ok: bool = True
+
+
+class TemplateInfo(BaseModel):
+    name: str
+    title_ru: str
+    json_schema: dict
+
+
+class TemplateRead(BaseModel):
+    current: str
+    available: list[TemplateInfo]
+
+
+class TemplateWrite(BaseModel):
+    template: str = Field(min_length=1)

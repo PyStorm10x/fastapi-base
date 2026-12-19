@@ -118,6 +118,113 @@ curl -X PUT http://localhost:8000/settings/max \
 
 Исходный код: `settings_app/router.py`, `settings_app/services.py`, `max_integration/client.py`
 
+---
+
+### GET /settings/template
+
+**Аутентификация:** Bearer JWT
+**Описание:** Текущий шаблон извлечения пользователя и список доступных
+шаблонов. Код: `settings_app/router.py` (`read_template_settings`),
+`settings_app/services.py::get_extraction_template`,
+`list_available_templates`.
+
+**Ответ 200** (`TemplateRead`, `settings_app/schemas.py`):
+
+```json
+{
+  "current": "task",
+  "available": [
+    {
+      "name": "task",
+      "title_ru": "Задача",
+      "json_schema": {"properties": {"title": {"title": "Title", "type": "string"}}, "required": ["title"], "type": "object"}
+    },
+    {
+      "name": "crm_activity",
+      "title_ru": "CRM-активность",
+      "json_schema": {"...": "..."}
+    },
+    {
+      "name": "field_report",
+      "title_ru": "Полевой отчёт",
+      "json_schema": {"...": "..."}
+    },
+    {
+      "name": "shift_handover",
+      "title_ru": "Передача смены",
+      "json_schema": {"...": "..."}
+    }
+  ]
+}
+```
+
+`current` — значение `users.extraction_template` (по умолчанию `task`).
+`json_schema` — `model_json_schema()` соответствующей Pydantic-модели.
+
+**Ошибки:**
+
+| Код | Когда | Тело |
+|---|---|---|
+| 401 | Нет/битый токен | `{"detail": "Could not validate credentials"}` |
+
+**Пример curl:**
+
+```bash
+curl http://localhost:8000/settings/template \
+  -H "Authorization: Bearer <access_token>"
+```
+
+Исходный код: `settings_app/router.py`, `settings_app/services.py`, `services/extraction_templates.py`
+
+---
+
+### PUT /settings/template
+
+**Аутентификация:** Bearer JWT
+**Описание:** Выбрать шаблон извлечения для текущего пользователя. Код:
+`settings_app/router.py` (`write_template_settings`),
+`settings_app/services.py::set_extraction_template`. Имя проверяется по
+реестру `TEMPLATES` (`services/extraction_templates.py`); сохраняется в
+`users.extraction_template`. Шаблон меняет обработку только новых голосовых —
+уже созданные задачи сохраняют прежний `template_type`.
+
+**Тело запроса** (`TemplateWrite`, `settings_app/schemas.py`):
+
+```json
+{
+  "template": "crm_activity"
+}
+```
+
+Допустимые значения: `task`, `crm_activity`, `field_report`,
+`shift_handover`.
+
+**Ответ 200** (`MaxBotSettingsSaved`):
+
+```json
+{
+  "ok": true
+}
+```
+
+**Ошибки:**
+
+| Код | Когда | Тело |
+|---|---|---|
+| 401 | Нет/битый JWT | `{"detail": "Could not validate credentials"}` |
+| 422 | Неизвестный шаблон или пустое поле | `{"detail": "Unknown template: ..."}` / `{"detail": [...]}` |
+
+**Пример curl:**
+
+```bash
+curl -X PUT http://localhost:8000/settings/template \
+  -H "Authorization: Bearer <access_token>" \
+  -H "Content-Type: application/json" \
+  -d '{"template": "crm_activity"}'
+```
+
+Исходный код: `settings_app/router.py`, `settings_app/services.py`, `services/extraction_templates.py`
+
 ## Связанные документы
 
 - [README.md](README.md) — обзор API
@@ -126,3 +233,5 @@ curl -X PUT http://localhost:8000/settings/max \
 - [../adr/0005-multitenancy-one-bot-per-user.md](../adr/0005-multitenancy-one-bot-per-user.md) — один бот на пользователя
 - [../adr/0007-fernet-encryption.md](../adr/0007-fernet-encryption.md) — шифрование токенов
 - [../operations/security.md](../operations/security.md) — секреты и ротация
+- [../guides/how-extraction-templates-work.md](../guides/how-extraction-templates-work.md) — как работают шаблоны извлечения
+- [../adr/0016-extraction-templates.md](../adr/0016-extraction-templates.md) — решение по шаблонам

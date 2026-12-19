@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from enum import Enum
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, String, Text
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -39,6 +39,17 @@ class Task(Base):
         DateTime(timezone=True), nullable=True
     )
     assignee: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    template_type: Mapped[str] = mapped_column(
+        String(64),
+        default="task",
+        server_default="task",
+        nullable=False,
+    )
+    extracted_data: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+        default=None,
+    )
     status: Mapped[TaskStatus] = mapped_column(
         SAEnum(
             TaskStatus,
@@ -74,4 +85,7 @@ class Task(Base):
     __table_args__ = (
         Index("ix_tasks_user_status", "user_id", "status"),
         Index("ix_tasks_user_due", "user_id", "due_at"),
+        Index(
+            "ix_tasks_user_id_template_type", "user_id", "template_type"
+        ),
     )
