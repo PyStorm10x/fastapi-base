@@ -291,6 +291,28 @@ async def test_root_redirects_to_login(client, fake_max):
     assert response.headers["location"] == "/login"
 
 
+async def test_real_get_max_client_dependency_not_422(client, global_bot, monkeypatch):
+    """Без override get_max_client не должен давать 422 из-за
+    неаннотированного request (было в проде: MAX получал 422)."""
+    import httpx
+
+    from main import app
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"message": {}})
+
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(app.state, "http_client", http_client, raising=False)
+    try:
+        response = await client.post(
+            "/webhooks/max", json=_bot_started(), headers=_headers()
+        )
+    finally:
+        await http_client.aclose()
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+
 async def test_delete_account_requires_confirmation_and_removes_data(
     client, fake_max, global_bot, db_engine
 ):

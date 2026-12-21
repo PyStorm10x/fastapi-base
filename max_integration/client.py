@@ -1,4 +1,5 @@
 import httpx
+from fastapi import Request
 
 from config import settings
 
@@ -243,6 +244,6 @@ class MaxClient:
             return b"".join(chunks)
 
 
-def get_max_client(request) -> MaxClient:
+def get_max_client(request: Request) -> MaxClient:
     """FastAPI-зависимость: клиент MAX с общим httpx-клиентом из lifespan."""
     return MaxClient(http_client=request.app.state.http_client)
