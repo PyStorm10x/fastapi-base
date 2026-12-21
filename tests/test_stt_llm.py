@@ -46,7 +46,9 @@ class FakeMaxClient:
         self.file_calls.append((bot_token, file_id))
         return self.files.get(file_id, b"audio")
 
-    async def send_message(self, bot_token: str, chat_id: str, text: str) -> dict:
+    async def send_message(
+        self, bot_token: str, chat_id: str, text: str, buttons=None
+    ) -> dict:
         self.sent.append((bot_token, chat_id, text))
         return {"ok": True}
 

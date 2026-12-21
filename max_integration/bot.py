@@ -68,8 +68,41 @@ def build_portal_link(user_id: int) -> str:
     return f"{base}/portal/enter?token={token}"
 
 
-def _portal_buttons(portal_url: str) -> list[list[dict]]:
-    return [[{"type": "link", "text": "Открыть портал", "url": portal_url}]]
+def main_menu(portal_url: str | None = None) -> list[list[dict]]:
+    """Полное меню бота, прикрепляемое к каждому сообщению.
+
+    В MAX нет постоянной reply-клавиатуры — кнопки живут только под
+    сообщением, поэтому полный набор прикрепляется к каждому ответу
+    бота, чтобы переключаться между разделами из любого места чата.
+    """
+    if portal_url:
+        portal_button = {
+            "type": "link",
+            "text": "Открыть портал",
+            "url": portal_url,
+        }
+    else:
+        portal_button = {
+            "type": "callback",
+            "text": "Открыть портал",
+            "payload": "portal",
+        }
+    return [
+        [portal_button, {"type": "callback", "text": "Аккаунт", "payload": "account"}],
+        [
+            {
+                "type": "callback",
+                "text": "Сбросить пароль",
+                "payload": "reset_password",
+            },
+            {
+                "type": "callback",
+                "text": "Удалить аккаунт",
+                "payload": "delete",
+            },
+        ],
+        [{"type": "callback", "text": "Помощь", "payload": "help"}],
+    ]
 
 
 def _delete_confirm_buttons() -> list[list[dict]]:
@@ -94,7 +127,7 @@ def _welcome_existing(login: str) -> str:
         "Вы уже зарегистрированы.\n"
         f"Логин: {login}\n\n"
         "Пришлите голосовое, текст, фото или документ — я создам задачу. "
-        "Кнопка ниже откроет портал."
+        "Если пароль не сохранили — нажмите «Сбросить пароль»."
     )
 
 
@@ -166,9 +199,13 @@ async def _send(
     chat_id: str | None,
     text: str,
     buttons: list[list[dict]] | None = None,
+    user_id: int | None = None,
 ) -> None:
     if chat_id is None:
         return
+    if buttons is None:
+        portal_url = build_portal_link(user_id) if user_id is not None else None
+        buttons = main_menu(portal_url)
     try:
         await max_client.send_message(
             settings.max_bot_token,
@@ -205,13 +242,12 @@ async def _send_start(
     chat_id: str | None,
 ) -> None:
     user, password = await accounts.ensure_account(session, max_user_id, chat_id)
-    link = build_portal_link(user.id)
     text = (
         _welcome_new(user.email, password)
         if password is not None
         else _welcome_existing(user.email)
     )
-    await _send(max_client, chat_id, text, buttons=_portal_buttons(link))
+    await _send(max_client, chat_id, text, user_id=user.id)
 
 
 async def _send_portal(
@@ -224,7 +260,7 @@ async def _send_portal(
         max_client,
         chat_id,
         "Открыть портал:",
-        buttons=_portal_buttons(link),
+        buttons=main_menu(link),
     )
 
 
@@ -239,11 +275,15 @@ async def _handle_command(
         await _send_start(session, max_client, max_user_id, chat_id)
         return
 
-    if command == "/help":
-        await _send(max_client, chat_id, HELP_TEXT)
-        return
-
     user = await repository.get_by_max_user_id(session, max_user_id)
+    if command == "/help":
+        await _send(
+            max_client,
+            chat_id,
+            HELP_TEXT,
+            user_id=user.id if user is not None else None,
+        )
+        return
     if user is None:
         await _send(max_client, chat_id, NEED_START_TEXT)
         return
@@ -257,7 +297,7 @@ async def _handle_command(
             max_client,
             chat_id,
             _account_text(user.email),
-            buttons=_portal_buttons(link),
+            buttons=main_menu(link),
         )
     elif command == "/reset_password":
         password = await accounts.reset_password(session, user)
@@ -266,7 +306,7 @@ async def _handle_command(
             max_client,
             chat_id,
             _reset_password_text(password),
-            buttons=_portal_buttons(link),
+            buttons=main_menu(link),
         )
     elif command == "/delete":
         await _send(
@@ -283,6 +323,7 @@ async def _handle_command(
             max_client,
             chat_id,
             "Неизвестная команда. Напишите /help.",
+            user_id=user.id,
         )
 
 
@@ -360,14 +401,14 @@ async def _handle_callback(
         await accounts.delete_account(session, user)
         await _send(max_client, chat_id, DELETE_DONE_TEXT)
     elif callback_payload == "delete_cancel":
-        await _send(max_client, chat_id, DELETE_CANCEL_TEXT)
+        await _send(max_client, chat_id, DELETE_CANCEL_TEXT, user_id=user.id)
     elif callback_payload == "account":
         link = build_portal_link(user.id)
         await _send(
             max_client,
             chat_id,
             _account_text(user.email),
-            buttons=_portal_buttons(link),
+            buttons=main_menu(link),
         )
     elif callback_payload == "portal":
         await _send_portal(max_client, user, chat_id)
@@ -378,10 +419,10 @@ async def _handle_callback(
             max_client,
             chat_id,
             _reset_password_text(password),
-            buttons=_portal_buttons(link),
+            buttons=main_menu(link),
         )
     else:
-        await _send(max_client, chat_id, HELP_TEXT)
+        await _send(max_client, chat_id, HELP_TEXT, user_id=user.id)
 
 
 @router.post("/max")

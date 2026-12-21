@@ -226,6 +226,24 @@ async def test_bot_started_creates_account_and_shows_credentials(
     assert link.startswith("https://portal.test/portal/enter?token=")
     assert "token=" in link
 
+    # На каждом сообщении — полное меню, а не одна кнопка.
+    flat = [button for row in message["buttons"] for button in row]
+    texts = [button["text"] for button in flat]
+    assert texts == [
+        "Открыть портал",
+        "Аккаунт",
+        "Сбросить пароль",
+        "Удалить аккаунт",
+        "Помощь",
+    ]
+    callbacks = {button["payload"] for button in flat if button["type"] == "callback"}
+    assert callbacks == {
+        "account",
+        "reset_password",
+        "delete",
+        "help",
+    }
+
     # Логин и пароль из чата работают для обычного входа.
     login = await client.post(
         "/auth/login",
@@ -467,6 +485,34 @@ async def test_reset_password_changes_login_password(client, fake_max, global_bo
     assert new_login.status_code == 200
 
 
+async def test_callback_help_and_portal_return_full_menu(client, fake_max, global_bot):
+    await client.post("/webhooks/max", json=_bot_started(), headers=_headers())
+    await client.post(
+        "/webhooks/max",
+        json=_callback_update("help", callback_id="cb-help"),
+        headers=_headers(),
+    )
+    help_message = fake_max.messages[-1]
+    assert "Что я умею" in help_message["text"]
+    help_buttons = [button["text"] for row in help_message["buttons"] for button in row]
+    assert help_buttons == [
+        "Открыть портал",
+        "Аккаунт",
+        "Сбросить пароль",
+        "Удалить аккаунт",
+        "Помощь",
+    ]
+
+    await client.post(
+        "/webhooks/max",
+        json=_callback_update("portal", callback_id="cb-portal"),
+        headers=_headers(),
+    )
+    portal_message = fake_max.messages[-1]
+    link = _extract_link(portal_message["buttons"])
+    assert link.startswith("https://portal.test/portal/enter?token=")
+
+
 async def test_setup_global_bot_registers_webhook_and_menu(fake_max, global_bot):
     await bot_module.setup_global_bot(fake_max)
 
@@ -495,7 +541,7 @@ async def test_setup_global_bot_disabled_without_token(fake_max, monkeypatch):
 
 
 async def test_worker_uses_global_token_for_max_account(db_engine):
-    from worker import _resolve_bot_token
+    from worker import _reply_buttons, _resolve_bot_token
 
     factory = async_sessionmaker(db_engine, expire_on_commit=False)
     async with factory() as session:
@@ -511,6 +557,11 @@ async def test_worker_uses_global_token_for_max_account(db_engine):
         settings.max_bot_token = "global-token"
         try:
             token = await _resolve_bot_token(session, user.id)
+            buttons = await _reply_buttons(session, user.id)
         finally:
             settings.max_bot_token = ""
     assert token == "global-token"
+    assert buttons is not None
+    texts = [button["text"] for row in buttons for button in row]
+    assert "Открыть портал" in texts
+    assert "Помощь" in texts

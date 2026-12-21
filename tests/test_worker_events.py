@@ -122,7 +122,7 @@ class FakeMaxClient:
     async def get_file(self, bot_token, file_id, max_bytes=None):
         return b"audio"
 
-    async def send_message(self, bot_token, chat_id, text):
+    async def send_message(self, bot_token, chat_id, text, buttons=None):
         return {"ok": True}
 
 

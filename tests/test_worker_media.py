@@ -41,6 +41,7 @@ class FakeMaxClient:
     def __init__(self, files: dict[str, bytes] | None = None) -> None:
         self.files = files or {}
         self.sent: list[tuple[str, str, str]] = []
+        self.sent_buttons: list[object] = []
         self.file_calls: list[tuple[str, str]] = []
 
     async def get_file(
@@ -53,8 +54,11 @@ class FakeMaxClient:
             raise MaxFileTooLarge("file exceeds limit")
         return data
 
-    async def send_message(self, bot_token: str, chat_id: str, text: str) -> dict:
+    async def send_message(
+        self, bot_token: str, chat_id: str, text: str, buttons=None
+    ) -> dict:
         self.sent.append((bot_token, chat_id, text))
+        self.sent_buttons.append(buttons)
         return {"ok": True}
 
 
