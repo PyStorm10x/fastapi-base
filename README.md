@@ -25,12 +25,13 @@
 структуру через GigaChat и показывает в веб-портале. Каждый пользователь — свой
 независимый бот.
 
-5 шаблонов извлечения (задача, CRM-активность, полевой отчёт, передача смены,
-финансы) — пользователь выбирает в настройках (`GET/PUT /settings/template`).
-Один движок под разные сегменты: отдел продаж, стройка/клининг, производство,
-ИП с финансовым учётом.
+4 пользовательских шаблона извлечения: «Задачи и финансы» (бот сам понимает,
+задача это, чек или и то и другое), CRM-активность, полевой отчёт и передача
+смены — выбор в настройках (`GET/PUT /settings/template`). Один движок под
+разные сегменты: отдел продаж, стройка/клининг, производство, ИП с финансовым
+учётом.
 
-FastAPI + SQLAlchemy 2.0 async + Alembic + ARQ + Redis + PostgreSQL, 209 тестов
+FastAPI + SQLAlchemy 2.0 async + Alembic + ARQ + Redis + PostgreSQL, 280 тестов
 (SQLite + PostgreSQL), CI на двух диалектах, деплой в Docker Compose за
 существующим Traefik (TLS).
 
@@ -41,8 +42,8 @@ FastAPI + SQLAlchemy 2.0 async + Alembic + ARQ + Redis + PostgreSQL, 209 тес�
 - 🖼 **Изображения** (чеки) → GigaChat Vision или Tesseract → транскрипт → LLM.
 - 📄 **Документы** (PDF, DOCX, TXT, CSV, XLSX) → pypdf / python-docx / openpyxl;
   сканы PDF — через OCR (vision).
-- 🧩 **5 шаблонов извлечения**: задача, CRM-активность, полевой отчёт,
-  передача смены, финансы (доходы и расходы).
+- 🧩 **4 шаблона извлечения**: «Задачи и финансы» (задача, чек или всё
+  сразу), CRM-активность, полевой отчёт, передача смены.
 - 🏢 **Мультитенантность**: свой MAX-бот у каждого пользователя
   (`UNIQUE(user_id)`), фильтрация всех запросов по JWT.
 - 🔁 **Идемпотентность**: дубликат webhook не создаёт дубль задачи
@@ -52,7 +53,7 @@ FastAPI + SQLAlchemy 2.0 async + Alembic + ARQ + Redis + PostgreSQL, 209 тес�
   секреты не в логах и не в API-ответах.
 - 🔁 **Retry с классификацией**: транзиентные (5xx/429/сеть) — 3 попытки
   с backoff; постоянные — сразу failed + `MSG_RETRY`.
-- 🧪 **209 тестов**, CI: `test-sqlite` (ruff + pytest) и `test-postgres`
+- 🧪 **280 тестов**, CI: `test-sqlite` (ruff + pytest) и `test-postgres`
   (PostgreSQL 16 + `TEST_DB_URL`).
 - 🐳 **Docker Compose** (`deploy/`: postgres, redis, api, arq-worker) за
   существующим Traefik с TLS от Let's Encrypt; CI публикует образ в Docker Hub
@@ -72,8 +73,8 @@ primary → secondary (`GigaAM` / `SaluteSpeech`) и `STTUnavailable`: заме�
 | Отдел продаж B2B | `crm_activity` | Из голосового — компания, контакт, next_action, deal_value, sentiment |
 | Стройка / клининг | `field_report` | Расходы + инциденты из одного сообщения |
 | Производство / ритейл / охрана | `shift_handover` | Статус смены, проблемы оборудования, склад, безопасность |
-| ИП / мастер / небольшой бизнес | `finance` | Доходы и расходы из голоса, текста, фото чека, PDF/XLSX |
-| Все | `task` | Классическая задача: title, description, due_at, assignee |
+| ИП / мастер / небольшой бизнес | `task_finance` | Задачи и финансы из голоса, текста, фото чека, PDF/XLSX: приход, расход, перевод |
+| Все | `task_finance` | Классическая задача (title, description, due_at, assignee) — бот определяет сам |
 
 ## Как это работает
 
@@ -131,8 +132,11 @@ curl http://localhost:8000/health                   # → {"status":"ok"}
   присылает логин, пароль и кнопку «Открыть портал» (вход по ссылке
   `/portal/enter?token=...`). Имя из профиля MAX (`display_name`) показывается
   в портале вместо ID. Ссылка «Открыть портал» сразу открывает вкладку
-  «Задачи». Удаление — командой `/delete` в чате, `/stimul` («Дать пинка») —
-  художественный разбор задач и финансов от дворецкого (LLM + fallback). См.
+  «Задачи». Кнопка «Задачи» присылает список актуальных задач (дата, время,
+  задача и описание), «О проекте» — рассказ о возможностях, `/stimul` («Дать
+  пинка») — художественный разбор задач и финансов от дворецкого (LLM +
+  fallback), `/advice` («Дать совет») — разбор от коуча. Удаление — командой
+  `/delete` в чате. См.
   [docs/user-guide.md](docs/user-guide.md#регистрация-и-вход-через-max-бота).
 - **Свой бот у пользователя.** Регистрация на `/register` → `/login` →
   `/portal` → вкладка «Настройки» → сохранить токен и webhook-секрет MAX-бота
@@ -199,7 +203,7 @@ Docker Hub → SSH-деплой → Telegram-уведомление. Подро�
 
 ## Тесты и качество
 
-- **259 passed, 1 skipped** (SQLite in-memory и PostgreSQL 16).
+- **280 passed, 1 skipped** (SQLite in-memory и PostgreSQL 16).
 - CI: `test-sqlite` (ruff + pytest) и `test-postgres` (сервисы postgres+redis,
   `TEST_DB_URL`).
 - Покрыто: auth/JWT, CRUD задач, изоляция пользователей, физическое удаление
@@ -212,8 +216,10 @@ Docker Hub → SSH-деплой → Telegram-уведомление. Подро�
   идемпотентность, ошибки, человекочитаемая дата в ответе), общий MAX-бот
   (регистрация/удаление по MAX `user_id`, `display_name` из MAX,
   ссылка-вход `/portal/enter` → вкладка «Задачи», меню команд,
-  callback-кнопки, `/stimul`, меню только у `/start`), портал (страницы,
-  статика, вкладки, темы), Redis Pub/Sub, graceful shutdown, structured logs.
+  callback-кнопки, `/tasks`, `/about`, `/stimul`, `/advice`, меню только у
+  `/start`), портал (страницы, статика, вкладки, темы, удаление финансовых
+  операций, настройки промптов), дедупликация повторных чеков, Redis Pub/Sub,
+  graceful shutdown, structured logs.
 - В тестах используются `dependency_overrides`, `FakeMaxClient` / `FakePool` /
   `FakeRedis` / stub-провайдеры, `httpx.MockTransport` и `caplog` (секреты и
   транскрипты не попадают в логи) — подробнее в

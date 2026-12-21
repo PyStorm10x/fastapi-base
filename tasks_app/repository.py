@@ -28,6 +28,33 @@ async def list_tasks(
     return list(result.scalars().all()), int(total or 0)
 
 
+async def list_open_tasks_for_bot(
+    session: AsyncSession,
+    user_id: int,
+    limit: int = 200,
+) -> list[Task]:
+    """Открытые задачи пользователя от старых к новым (для чата MAX).
+
+    Чисто финансовые записи (template_type='finance') не являются
+    задачами и в список не попадают. Задачи без срока идут в конце.
+    """
+    result = await session.execute(
+        select(Task)
+        .where(
+            Task.user_id == user_id,
+            Task.status == TaskStatus.open,
+            Task.template_type != "finance",
+        )
+        .order_by(
+            Task.due_at.is_(None),
+            Task.due_at.asc(),
+            Task.created_at.asc(),
+        )
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
 async def get_by_id(session: AsyncSession, user_id: int, task_id: int) -> Task | None:
     result = await session.execute(
         select(Task).where(Task.id == task_id, Task.user_id == user_id)

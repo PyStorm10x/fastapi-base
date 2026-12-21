@@ -17,6 +17,8 @@ from settings_app.schemas import (
     MaxBotSettingsRead,
     MaxBotSettingsSaved,
     MaxBotSettingsWrite,
+    PromptsRead,
+    PromptsWrite,
     TemplateInfo,
     TemplateRead,
     TemplateWrite,
@@ -105,4 +107,30 @@ async def write_template_settings(
             status_code=422,
             detail=f"Unknown template: {payload.template}",
         ) from exc
+    return MaxBotSettingsSaved()
+
+
+@router.get("/prompts", response_model=PromptsRead)
+async def read_prompt_settings(
+    current_user: CurrentUserDep,
+    session: SessionDep,
+) -> PromptsRead:
+    data = await services.get_prompt_settings(session, current_user.id)
+    return PromptsRead(**data)
+
+
+@router.put("/prompts", response_model=MaxBotSettingsSaved)
+async def write_prompt_settings(
+    payload: PromptsWrite,
+    current_user: CurrentUserDep,
+    session: SessionDep,
+) -> MaxBotSettingsSaved:
+    await services.set_prompt_settings(
+        session,
+        current_user.id,
+        stimul_prompt=payload.stimul_prompt,
+        advice_prompt=payload.advice_prompt,
+        stimul_max_chars=payload.stimul_max_chars,
+        advice_max_chars=payload.advice_max_chars,
+    )
     return MaxBotSettingsSaved()

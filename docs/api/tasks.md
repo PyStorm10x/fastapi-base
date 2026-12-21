@@ -42,15 +42,19 @@ Bearer JWT (`Authorization: Bearer <access_token>`). Чужая задача
 старыми записями, но в UI не используется). `source`: `voice` | `text`.
 `voice_message_id` заполнен только для задач из голосовых.
 
-`template_type` — имя шаблона извлечения (`task`, `crm_activity`,
-`field_report`, `shift_handover`, `finance`), по умолчанию `task`.
+`template_type` — имя шаблона извлечения: `task_finance` (по умолчанию —
+задача, финансовая операция или всё сразу), `crm_activity`, `field_report`,
+`shift_handover`. Значения `task` и `finance` остаются в старых задачах для
+совместимости; для пользователя шаблоны «Задачи» и «Финансы» объединены в
+`task_finance` (скрыты из выбора в настройках, старые значения миграция
+переводит в `task_finance`).
 `extracted_data` — полный payload, как вернула LLM (`model_dump(mode="json")`);
 для задач из сообщений (голос, текст, изображение, документ) воркер заполняет
-его для всех шаблонов, включая `task`; для задач, созданных вручную через
-`POST /tasks`, — `null`. Для шаблонов `task`/`crm_activity`/`field_report`/
-`shift_handover` формат payload описан в
-[ADR-0016](../adr/0016-extraction-templates.md), для `finance` — список
-операций `items` (см. ниже). Подробнее:
+его для всех шаблонов; для задач, созданных вручную через `POST /tasks`, —
+`null`. Для `crm_activity`/`field_report`/`shift_handover` формат payload
+описан в [ADR-0016](../adr/0016-extraction-templates.md), для `task_finance` —
+поля задачи (`title`, `description`, `due_at`, `assignee`) и список операций
+`items` (см. ниже). Подробнее:
 [guides/how-extraction-templates-work.md](../guides/how-extraction-templates-work.md),
 [guides/how-media-and-finance-work.md](../guides/how-media-and-finance-work.md).
 
@@ -117,11 +121,14 @@ Bearer JWT (`Authorization: Bearer <access_token>`). Чужая задача
 }
 ```
 
-Для `finance` `extracted_data` содержит `items: list[FinanceItem]` (одна
-запись `Task` может содержать несколько операций) и `raw_notes`. Поля
-элемента: `entry_type` (`income` | `expense`), `amount`, `currency`
-(`RUB`), `category`, `description`, `occurred_at`, `vendor`,
-`payment_method` (`cash` | `card` | `transfer` | `unknown`). Подробнее:
+Для `task_finance` (и старых задач `finance`) `extracted_data` содержит
+`items: list[FinanceItem]` (одна запись `Task` может содержать несколько
+операций) и `raw_notes`; одинаковые операции в одном извлечении
+дедуплицируются. Поля элемента: `entry_type` (`income` | `expense`), `amount`,
+`currency` (`RUB`), `category`, `description`, `occurred_at`, `vendor`,
+`payment_method` (`cash` | `card` | `transfer` | `unknown`). Повторно
+отправленный тот же чек (совпадает `file_id` или `transcript`) не создаёт
+дубль — воркер отвечает «Этот чек уже учтён — дубль не создаю.». Подробнее:
 [ADR-0018](../adr/0018-finance-extraction.md),
 [guides/how-media-and-finance-work.md](../guides/how-media-and-finance-work.md).
 
@@ -320,6 +327,40 @@ curl -i -X DELETE http://localhost:8000/tasks/42 \
 
 ---
 
+### DELETE /tasks/{task_id}/finance/{item_index}
+
+**Аутентификация:** Bearer JWT
+**Описание:** Удалить одну финансовую операцию из `extracted_data.items` (по
+индексу в списке). Код: `tasks_app/router.py::delete_finance_item`,
+`tasks_app/services.py::delete_finance_item`. Для задач с
+`template_type="task_finance"` задача остаётся (даже с пустым `items`); для
+старых задач `template_type="finance"` при удалении последней операции задача
+удаляется целиком. `title`/`description` задачи `finance` пересчитываются
+через `map_to_task_fields`.
+
+**Ответ 200** — обновлённая `TaskRead`, либо `null`, если задача удалена
+(последняя операция `finance`). Публикует WS-событие `task_updated` или
+`task_deleted`.
+
+**Ошибки:**
+
+| Код | Когда | Тело |
+|---|---|---|
+| 401 | Нет/битый токен | `{"detail": "Could not validate credentials"}` |
+| 404 | Задачи нет, она чужая или индекса нет | `{"detail": "Task not found"}` / `{"detail": "Finance item not found"}` |
+| 422 | `task_id`/`item_index` не число | `{"detail": [...]}` |
+
+**Пример curl:**
+
+```bash
+curl -X DELETE http://localhost:8000/tasks/44/finance/0 \
+  -H "Authorization: Bearer <access_token>"
+```
+
+Исходный код: `tasks_app/router.py`, `tasks_app/services.py`
+
+---
+
 ### GET /tasks/stimul
 
 **Аутентификация:** Bearer JWT
@@ -328,7 +369,10 @@ curl -i -X DELETE http://localhost:8000/tasks/42 \
 баланс). Текст генерирует LLM (`LLMClient.generate`, GigaChat, temperature
 0.95) по ролевому промпту «старый британский дворецкий отчитывает своего
 принца»: 1–3 абзаца, задачи и финансы — во втором абзаце, без списков и
-мата. При ошибке/отсутствии LLM используется детерминированный fallback
+мата. Пользователь может изменить промпт и максимальную длину ответа в
+настройках (`GET/PUT /settings/prompts`, поля `stimul_prompt`,
+`stimul_max_chars`); ответ обрезается по границе слова с «…». При
+ошибке/отсутствии LLM используется детерминированный fallback
 `build_stimul_text` в том же стиле. Код: `services/motivation.py`
 (`generate_stimul`, `collect_user_stats`, `build_stimul_text`). Тот же текст
 приходит в MAX-боте по команде `/stimul` и кнопке «Дать пинка».
@@ -351,9 +395,11 @@ curl -i -X DELETE http://localhost:8000/tasks/42 \
 **Описание:** «Дать совет» — беспристрастный разбор планов и финансов от
 личного коуча-тренера (LLM, temperature 0.7). Оценивает задачи и финансы,
 предлагает конкретные действия; если задач или операций нет — предлагает,
-с каких задач/финансовых привычек начать. Fallback —
-`build_advice_text`. Тот же текст приходит в MAX-боте по команде `/advice`
-и кнопке «Дать совет». Код: `services/motivation.py::generate_advice`.
+с каких задач/финансовых привычек начать. Промпт и лимит символов
+(`advice_prompt`, `advice_max_chars`) редактируются в
+`GET/PUT /settings/prompts`. Fallback — `build_advice_text`. Тот же текст
+приходит в MAX-боте по команде `/advice` и кнопке «Дать совет». Код:
+`services/motivation.py::generate_advice`.
 
 **Ответ 200:**
 

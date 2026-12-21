@@ -262,6 +262,41 @@ async def test_advice_uses_llm_coach_prompt(client):
     assert "советы" in user_prompt
 
 
+async def test_custom_prompts_and_max_chars_are_applied(client):
+    headers = await _auth_headers(client, "stimul-custom@example.com")
+    response = await client.put(
+        "/settings/prompts",
+        json={
+            "stimul_prompt": "Говори как строгий тренер",
+            "advice_prompt": "Советуй кратко и по делу",
+            "stimul_max_chars": 100,
+            "advice_max_chars": 120,
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200
+
+    fake = FakeGeneratingLLM("А" * 500)
+    app.dependency_overrides[get_llm_client] = lambda: fake
+    try:
+        stimul = await client.get("/tasks/stimul", headers=headers)
+        advice = await client.get("/tasks/advice", headers=headers)
+    finally:
+        app.dependency_overrides.pop(get_llm_client, None)
+
+    assert stimul.status_code == 200
+    assert len(stimul.json()["text"]) <= 100
+    assert advice.status_code == 200
+    assert len(advice.json()["text"]) <= 120
+
+    stimul_prompt = fake.prompts[0]
+    advice_prompt = fake.prompts[1]
+    assert stimul_prompt[0] == "Говори как строгий тренер"
+    assert "100 символов" in stimul_prompt[1]
+    assert advice_prompt[0] == "Советуй кратко и по делу"
+    assert "120 символов" in advice_prompt[1]
+
+
 async def test_stimul_falls_back_when_llm_fails(client):
     headers = await _auth_headers(client, "stimul-fail@example.com")
     fake = FakeGeneratingLLM(error=LLMError("boom"))

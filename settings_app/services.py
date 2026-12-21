@@ -3,7 +3,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from max_integration.client import MaxClient
 from services.crypto import encrypt
-from services.extraction_templates import get_template, list_templates
+from services.extraction_templates import (
+    DEFAULT_TEMPLATE,
+    HIDDEN_TEMPLATE_NAMES,
+    get_template,
+    list_templates,
+)
+from services.motivation import (
+    ADVICE_SYSTEM_PROMPT,
+    DEFAULT_ADVICE_MAX_CHARS,
+    DEFAULT_STIMUL_MAX_CHARS,
+    STIMUL_SYSTEM_PROMPT,
+)
 from settings_app.models import MaxBot
 from users_app.models import User
 
@@ -72,7 +83,7 @@ async def save_bot_settings(
 
 async def get_extraction_template(session: AsyncSession, user_id: int) -> str:
     user = await session.get(User, user_id)
-    return user.extraction_template if user is not None else "task"
+    return user.extraction_template if user is not None else DEFAULT_TEMPLATE
 
 
 async def set_extraction_template(
@@ -80,6 +91,10 @@ async def set_extraction_template(
 ) -> None:
     # Валидация по реестру: неизвестное имя → KeyError (422 в роутере).
     get_template(template_name)
+    if template_name in HIDDEN_TEMPLATE_NAMES:
+        raise ValueError(
+            f"Template {template_name!r} is replaced by the combined template"
+        )
     user = await session.get(User, user_id)
     if user is None:
         return
@@ -88,4 +103,45 @@ async def set_extraction_template(
 
 
 def list_available_templates() -> list[dict]:
-    return list_templates()
+    return [
+        template
+        for template in list_templates()
+        if template["name"] not in HIDDEN_TEMPLATE_NAMES
+    ]
+
+
+async def get_prompt_settings(session: AsyncSession, user_id: int) -> dict:
+    user = await session.get(User, user_id)
+    return {
+        "stimul_prompt": ((user.stimul_prompt or "").strip() if user else "")
+        or STIMUL_SYSTEM_PROMPT,
+        "advice_prompt": ((user.advice_prompt or "").strip() if user else "")
+        or ADVICE_SYSTEM_PROMPT,
+        "stimul_default_prompt": STIMUL_SYSTEM_PROMPT,
+        "advice_default_prompt": ADVICE_SYSTEM_PROMPT,
+        "stimul_max_chars": (
+            user.stimul_max_chars if user else DEFAULT_STIMUL_MAX_CHARS
+        ),
+        "advice_max_chars": (
+            user.advice_max_chars if user else DEFAULT_ADVICE_MAX_CHARS
+        ),
+    }
+
+
+async def set_prompt_settings(
+    session: AsyncSession,
+    user_id: int,
+    *,
+    stimul_prompt: str,
+    advice_prompt: str,
+    stimul_max_chars: int,
+    advice_max_chars: int,
+) -> None:
+    user = await session.get(User, user_id)
+    if user is None:
+        return
+    user.stimul_prompt = stimul_prompt
+    user.advice_prompt = advice_prompt
+    user.stimul_max_chars = stimul_max_chars
+    user.advice_max_chars = advice_max_chars
+    await session.commit()

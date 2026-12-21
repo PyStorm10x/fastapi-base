@@ -91,6 +91,10 @@
   };
 
   var TEMPLATE_META = {
+    task_finance: {
+      icon: "layers",
+      desc: "Задачи и финансы: бот сам поймёт, дело перед ним, чек или и то и другое.",
+    },
     task: {
       icon: "check",
       desc: "Задача: название, описание, срок и ответственный.",
@@ -180,9 +184,11 @@
     tasks: [],
     total: 0,
     user: null,
-    template: { current: "task", available: [] },
+    template: { current: "task_finance", available: [] },
     maxSettings: null,
     maxSettingsLoaded: false,
+    prompts: null,
+    promptsLoaded: false,
     loading: true,
     search: "",
     statusFilter: "all",
@@ -190,7 +196,7 @@
     ws: null,
     wsRetry: 0,
     reloadTimer: null,
-    pendingDeleteId: null,
+    pendingDelete: null,
   };
 
   var view = document.getElementById("view");
@@ -343,7 +349,20 @@
     for (var i = 0; i < available.length; i += 1) {
       if (available[i].name === name) return available[i].title_ru;
     }
+    if (name === "task") return "Задача";
+    if (name === "finance") return "Финансы";
+    if (name === "task_finance") return "Задачи и финансы";
     return name || "Задача";
+  }
+
+  function isFinanceTask(task) {
+    return task.template_type === "finance";
+  }
+
+  function taskItems() {
+    return state.tasks.filter(function (task) {
+      return !isFinanceTask(task);
+    });
   }
 
   function userLogin() {
@@ -365,13 +384,16 @@
   function financeEntries() {
     var entries = [];
     state.tasks.forEach(function (task) {
-      if (task.template_type !== "finance") return;
+      if (task.template_type !== "finance" && task.template_type !== "task_finance") {
+        return;
+      }
       var data = task.extracted_data || {};
       var items = Array.isArray(data.items) ? data.items : [];
       items.forEach(function (item, index) {
         entries.push({
           key: task.id + "-" + index,
           taskId: task.id,
+          index: index,
           entry_type: item.entry_type === "income" ? "income" : "expense",
           amount: Number(item.amount) || 0,
           currency: item.currency || "RUB",
@@ -435,6 +457,16 @@
     try {
       state.maxSettings = await api("/settings/max");
       state.maxSettingsLoaded = true;
+    } catch (err) {
+      handleError(err);
+    }
+  }
+
+  async function loadPrompts(force) {
+    if (state.promptsLoaded && !force) return;
+    try {
+      state.prompts = await api("/settings/prompts");
+      state.promptsLoaded = true;
     } catch (err) {
       handleError(err);
     }
@@ -548,7 +580,7 @@
     }
     var counter = document.getElementById("nav-tasks-count");
     if (counter) {
-      var open = state.tasks.filter(function (t) {
+      var open = taskItems().filter(function (t) {
         return t.status === "open";
       }).length;
       counter.textContent = open;
@@ -610,45 +642,6 @@
     return esc(formatFieldValue(key, value));
   }
 
-  function renderFinanceTable(items) {
-    var rows = items
-      .map(function (item) {
-        var type = item.entry_type === "income" ? "income" : "expense";
-        var occurred = item.occurred_at ? formatDateTime(item.occurred_at) : "";
-        return (
-          "<tr>" +
-          "<td>" +
-          (type === "income"
-            ? '<span class="badge badge-success">Доход</span>'
-            : '<span class="badge badge-danger">Расход</span>') +
-          "</td>" +
-          '<td class="num ' +
-          type +
-          '">' +
-          esc(formatMoney(item.amount, item.currency)) +
-          "</td>" +
-          "<td>" +
-          esc(item.category || "—") +
-          "</td>" +
-          "<td>" +
-          esc(item.vendor || "—") +
-          "</td>" +
-          "<td>" +
-          (occurred ? esc(occurred) : "—") +
-          "</td>" +
-          "</tr>"
-        );
-      })
-      .join("");
-    return (
-      '<div class="table-wrap"><table class="table"><thead><tr>' +
-      "<th>Тип</th><th>Сумма</th><th>Категория</th><th>Контрагент</th><th>Дата</th>" +
-      "</tr></thead><tbody>" +
-      rows +
-      "</tbody></table></div>"
-    );
-  }
-
   var WIDE_FIELDS = {
     raw_notes: true,
     next_shift_recommendations: true,
@@ -686,21 +679,23 @@
     var parts = ['<div class="kv-grid">' + baseRows.join("") + "</div>"];
     var data = task.extracted_data;
     if (data && typeof data === "object") {
-      var isFinance = task.template_type === "finance";
-      var items = isFinance && Array.isArray(data.items) ? data.items : null;
       // title/description/due_at/assignee уже показаны выше из полей задачи.
-      var skip = { title: true, description: true, due_at: true, assignee: true };
+      // items (финансовые операции) во вкладке «Задачи» не дублируем:
+      // для них есть отдельная вкладка «Финансы».
+      var skip = {
+        title: true,
+        description: true,
+        due_at: true,
+        assignee: true,
+        items: true,
+      };
       var keys = Object.keys(data).filter(function (key) {
         if (skip[key]) return false;
-        if (key === "items" && isFinance) return false;
         var value = data[key];
         if (value === null || value === undefined || value === "") return false;
         if (Array.isArray(value) && !value.length) return false;
         return true;
       });
-      if (items && items.length) {
-        parts.push(renderFinanceTable(items));
-      }
       if (keys.length) {
         parts.push(
           '<div class="kv-grid">' +
@@ -837,7 +832,7 @@
   /* ---------- Вкладка «Обзор» ---------- */
 
   function renderOverview() {
-    var tasks = state.tasks;
+    var tasks = taskItems();
     var open = tasks.filter(function (t) {
       return t.status === "open";
     });
@@ -848,7 +843,9 @@
     var entries = financeEntries();
     var summary = financeSummary(entries);
     var recent = tasks.slice(0, 5);
-    var currentTpl = state.template.current || "task";
+    var financeCount = state.tasks.length - tasks.length;
+    var totalTasks = Math.max((state.total || state.tasks.length) - financeCount, 0);
+    var currentTpl = state.template.current || "task_finance";
     var tplMeta = TEMPLATE_META[currentTpl] || { icon: "layers", desc: "" };
     var tplTitle = templateTitle(currentTpl);
 
@@ -918,24 +915,28 @@
       ".</p>" +
       "</div>" +
       '<div class="hero-actions">' +
-      '<button class="btn btn-primary" type="button" data-action="add-task">' +
-      icon("plus") +
-      "Новая задача</button>" +
+      '<div class="hero-actions-row">' +
       '<button class="btn btn-secondary" type="button" data-action="stimul">' +
       icon("bolt") +
       "Дать пинка</button>" +
       '<button class="btn btn-secondary" type="button" data-action="advice">' +
       icon("bulb") +
       "Дать совет</button>" +
+      "</div>" +
+      '<div class="hero-actions-row">' +
+      '<button class="btn btn-primary" type="button" data-action="add-task">' +
+      icon("plus") +
+      "Новая задача</button>" +
       '<button class="btn btn-secondary" type="button" data-action="go-tasks">' +
       "Все задачи" +
       icon("arrowRight") +
       "</button>" +
       "</div>" +
+      "</div>" +
       "</section>" +
 
       '<div class="kpi-grid">' +
-      kpi("inbox", "Всего задач", state.total || tasks.length, "", "Все источники") +
+      kpi("inbox", "Всего задач", totalTasks, "", "Все источники") +
       kpi("clock", "В работе", open.length, "", "Открытые задачи") +
       kpi("check", "Выполнено", done.length, "success", "Закрытые задачи") +
       kpi(
@@ -1030,7 +1031,7 @@
 
   function filteredTasks() {
     var query = state.search.trim().toLowerCase();
-    return state.tasks.filter(function (task) {
+    return taskItems().filter(function (task) {
       if (state.statusFilter !== "all" && task.status !== state.statusFilter) {
         return false;
       }
@@ -1048,13 +1049,15 @@
   }
 
   function statusCount(status) {
-    if (status === "all") return state.tasks.length;
-    return state.tasks.filter(function (t) {
+    var tasks = taskItems();
+    if (status === "all") return tasks.length;
+    return tasks.filter(function (t) {
       return t.status === status;
     }).length;
   }
 
   function renderTasks() {
+    var allTasks = taskItems();
     var filtered = filteredTasks();
     var filters = [
       ["all", "Все"],
@@ -1090,9 +1093,9 @@
           .join("") +
         "</div>"
       : emptyState(
-          state.tasks.length ? "search" : "inbox",
-          state.tasks.length ? "Ничего не найдено" : "Задач пока нет",
-          state.tasks.length
+          allTasks.length ? "search" : "inbox",
+          allTasks.length ? "Ничего не найдено" : "Задач пока нет",
+          allTasks.length
             ? "Попробуйте изменить поиск или фильтр по статусу."
             : "Отправьте голосовое или текст боту «Слово в дело» в MAX — задача появится здесь.",
           '<button class="btn btn-primary" type="button" data-action="add-task">' +
@@ -1165,7 +1168,7 @@
     var tableHtml = filtered.length
       ? '<div class="table-wrap"><table class="table"><thead><tr>' +
         "<th>Дата</th><th>Тип</th><th>Категория</th><th>Контрагент</th>" +
-        "<th>Описание</th><th>Оплата</th><th>Сумма</th>" +
+        "<th>Описание</th><th>Оплата</th><th>Сумма</th><th></th>" +
         "</tr></thead><tbody>" +
         filtered
           .map(function (item) {
@@ -1196,6 +1199,15 @@
               '">' +
               (item.entry_type === "income" ? "+" : "−") +
               esc(formatMoney(item.amount, item.currency)) +
+              "</td>" +
+              '<td class="table-actions">' +
+              '<button class="btn btn-icon btn-icon-danger" type="button" data-action="delete-finance" data-task-id="' +
+              item.taskId +
+              '" data-index="' +
+              item.index +
+              '" aria-label="Удалить операцию" title="Удалить операцию">' +
+              icon("trash") +
+              "</button>" +
               "</td>" +
               "</tr>"
             );
@@ -1233,7 +1245,7 @@
       "</div>" +
       '<div class="card card-pad">' +
       '<div class="card-head"><div><div class="card-title">Операции</div>' +
-      '<div class="card-subtitle">Извлечены из сообщений с шаблоном «Финансы»</div></div>' +
+      '<div class="card-subtitle">Из чеков, выписок и сообщений о доходах и расходах</div></div>' +
       segmented +
       "</div>" +
       tableHtml +
@@ -1243,9 +1255,44 @@
 
   /* ---------- Вкладка «Настройки» ---------- */
 
+  function renderPromptsForm() {
+    var p = state.prompts;
+    if (!p) {
+      return '<div class="skeleton" style="height:220px"></div>';
+    }
+    return (
+      '<form id="prompts-form" class="auth-form prompts-form" autocomplete="off">' +
+      '<div class="prompt-block">' +
+      '<div class="prompt-head"><label class="prompt-label" for="stimul-prompt">Промпт для «Дать пинка»</label>' +
+      '<button class="btn btn-ghost btn-sm" type="button" data-action="reset-prompt" data-prompt="stimul">Сбросить</button></div>' +
+      '<textarea class="input textarea prompt-textarea" id="stimul-prompt" name="stimul_prompt" rows="6">' +
+      esc(p.stimul_prompt) +
+      "</textarea>" +
+      '<label class="field" for="stimul-max-chars"><span>Длина ответа, символов</span>' +
+      '<input class="input" id="stimul-max-chars" type="number" name="stimul_max_chars" min="100" max="10000" step="50" value="' +
+      esc(p.stimul_max_chars) +
+      '"></label>' +
+      "</div>" +
+      '<div class="prompt-block">' +
+      '<div class="prompt-head"><label class="prompt-label" for="advice-prompt">Промпт для «Дать совет»</label>' +
+      '<button class="btn btn-ghost btn-sm" type="button" data-action="reset-prompt" data-prompt="advice">Сбросить</button></div>' +
+      '<textarea class="input textarea prompt-textarea" id="advice-prompt" name="advice_prompt" rows="6">' +
+      esc(p.advice_prompt) +
+      "</textarea>" +
+      '<label class="field" for="advice-max-chars"><span>Длина ответа, символов</span>' +
+      '<input class="input" id="advice-max-chars" type="number" name="advice_max_chars" min="100" max="10000" step="50" value="' +
+      esc(p.advice_max_chars) +
+      '"></label>' +
+      "</div>" +
+      '<button class="btn btn-secondary btn-block" type="submit" id="prompts-submit">' +
+      '<span class="spinner" aria-hidden="true"></span><span class="btn-label">Сохранить промпты</span></button>' +
+      "</form>"
+    );
+  }
+
   function renderSettings() {
     var available = (state.template && state.template.available) || [];
-    var current = state.template.current || "task";
+    var current = state.template.current || "task_finance";
     var templateCards = available
       .map(function (tpl) {
         var meta = TEMPLATE_META[tpl.name] || { icon: "layers", desc: "" };
@@ -1297,6 +1344,12 @@
       "</div>" +
 
       '<div class="card card-pad">' +
+      '<div class="card-head"><div><div class="card-title">Промпты и длина ответов</div>' +
+      '<div class="card-subtitle">Свой текст инструкции для «Дать пинка» и «Дать совет» и лимит символов</div></div></div>' +
+      renderPromptsForm() +
+      "</div>" +
+
+      '<div class="card card-pad">' +
       '<div class="card-head"><div><div class="card-title">MAX-бот</div>' +
       '<div class="card-subtitle">Основной бот «Слово в дело» подключён на уровне сервера</div></div></div>' +
       '<div class="info-list">' +
@@ -1336,7 +1389,7 @@
       "</div>" +
       '<div class="auth-hint" style="margin-top:.9rem">' +
       icon("bot") +
-      "<div>Управление аккаунтом — в чате с ботом: <code>/account</code>, <code>/reset_password</code>, <code>/delete</code>.</div>" +
+      "<div>Управление аккаунтом — в чате с ботом: <code>/portal</code>, <code>/reset_password</code>, <code>/delete</code>.</div>" +
       "</div>" +
       '<button class="btn btn-danger btn-block" type="button" data-action="logout" style="margin-top:.9rem">' +
       icon("logout") +
@@ -1381,8 +1434,11 @@
     else if (state.tab === "finance") view.innerHTML = renderFinance();
     else view.innerHTML = renderSettings();
 
-    if (state.tab === "settings" && !state.maxSettingsLoaded) {
-      loadMaxSettings().then(function () {
+    if (
+      state.tab === "settings" &&
+      (!state.maxSettingsLoaded || !state.promptsLoaded)
+    ) {
+      Promise.all([loadMaxSettings(), loadPrompts()]).then(function () {
         if (state.tab === "settings") view.innerHTML = renderSettings();
       });
     }
@@ -1479,30 +1535,85 @@
     }
   }
 
+  function setConfirmDialog(title, text, okLabel) {
+    var titleEl = document.getElementById("confirm-title");
+    var textEl = document.getElementById("confirm-text");
+    var okEl = document.getElementById("confirm-ok");
+    if (titleEl) titleEl.textContent = title;
+    if (textEl) textEl.textContent = text;
+    if (okEl) okEl.textContent = okLabel;
+  }
+
   function askDelete(id) {
     var task = state.tasks.find(function (t) {
       return t.id === id;
     });
     if (!task) return;
-    state.pendingDeleteId = id;
-    var text = document.getElementById("confirm-text");
-    if (text) {
-      text.textContent =
-        "Задача «" + task.title + "» будет удалена безвозвратно. Продолжить?";
+    state.pendingDelete = { type: "task", id: id };
+    setConfirmDialog(
+      "Удалить задачу?",
+      "Задача «" + task.title + "» будет удалена безвозвратно. Продолжить?",
+      "Удалить задачу"
+    );
+    if (confirmDialog) confirmDialog.showModal();
+  }
+
+  function askDeleteFinance(taskId, index) {
+    var entry = null;
+    var entries = financeEntries();
+    for (var i = 0; i < entries.length; i += 1) {
+      if (entries[i].taskId === taskId && entries[i].index === index) {
+        entry = entries[i];
+        break;
+      }
     }
+    if (!entry) return;
+    state.pendingDelete = { type: "finance", taskId: taskId, index: index };
+    var label =
+      entry.category || entry.vendor || entry.description || "Операция";
+    setConfirmDialog(
+      "Удалить операцию?",
+      "Операция «" +
+        label +
+        "» на " +
+        formatMoney(entry.amount, entry.currency) +
+        " будет удалена безвозвратно. Продолжить?",
+      "Удалить операцию"
+    );
     if (confirmDialog) confirmDialog.showModal();
   }
 
   async function confirmDelete() {
-    var id = state.pendingDeleteId;
-    state.pendingDeleteId = null;
+    var pending = state.pendingDelete;
+    state.pendingDelete = null;
     if (confirmDialog && confirmDialog.open) confirmDialog.close();
-    if (!id) return;
+    if (!pending) return;
     try {
-      await api("/tasks/" + id, { method: "DELETE" });
+      if (pending.type === "finance") {
+        var updated = await api(
+          "/tasks/" + pending.taskId + "/finance/" + pending.index,
+          { method: "DELETE" }
+        );
+        if (updated) {
+          var idx = state.tasks.findIndex(function (t) {
+            return t.id === pending.taskId;
+          });
+          if (idx !== -1) state.tasks[idx] = updated;
+        } else {
+          state.tasks = state.tasks.filter(function (t) {
+            return t.id !== pending.taskId;
+          });
+          state.total = Math.max((state.total || 1) - 1, 0);
+        }
+        render();
+        toast("Операция удалена", "success");
+        await loadAll(true);
+        return;
+      }
+      await api("/tasks/" + pending.id, { method: "DELETE" });
       // Убираем задачу из текущего списка сразу, не дожидаясь перезагрузки.
       state.tasks = state.tasks.filter(function (t) {
-        return t.id !== id;
+        return t.id !== pending.id;
       });
       state.total = Math.max((state.total || 1) - 1, 0);
       render();
@@ -1586,6 +1697,58 @@
     }
   }
 
+  function resetPrompt(kind) {
+    if (!state.prompts) return;
+    var isAdvice = kind === "advice";
+    var input = document.getElementById(
+      isAdvice ? "advice-prompt" : "stimul-prompt"
+    );
+    var defField = isAdvice ? "advice_default_prompt" : "stimul_default_prompt";
+    if (input) input.value = state.prompts[defField] || "";
+    toast(
+      "Промпт сброшен к стандартному — нажмите «Сохранить промпты»",
+      "info"
+    );
+  }
+
+  async function submitPromptsForm(event) {
+    event.preventDefault();
+    var form = event.target;
+    var submit = document.getElementById("prompts-submit");
+    var stimulMax = parseInt(form.stimul_max_chars.value, 10);
+    var adviceMax = parseInt(form.advice_max_chars.value, 10);
+    var payload = {
+      stimul_prompt: form.stimul_prompt.value.trim(),
+      advice_prompt: form.advice_prompt.value.trim(),
+      stimul_max_chars: stimulMax,
+      advice_max_chars: adviceMax,
+    };
+    if (!payload.stimul_prompt || !payload.advice_prompt) {
+      toast("Промпт не может быть пустым", "error");
+      return;
+    }
+    if (
+      !(stimulMax >= 100 && stimulMax <= 10000) ||
+      !(adviceMax >= 100 && adviceMax <= 10000)
+    ) {
+      toast("Длина ответа — от 100 до 10 000 символов", "error");
+      return;
+    }
+    if (submit) submit.setAttribute("aria-busy", "true");
+    try {
+      await api("/settings/prompts", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      state.prompts = Object.assign({}, state.prompts, payload);
+      toast("Промпты сохранены", "success");
+    } catch (err) {
+      handleError(err);
+    } finally {
+      if (submit) submit.removeAttribute("aria-busy");
+    }
+  }
+
   async function submitMaxBotForm(event) {
     event.preventDefault();
     var form = event.target;
@@ -1631,6 +1794,13 @@
       if (task) openTaskDialog(task);
     } else if (action === "delete") {
       askDelete(Number(id));
+    } else if (action === "delete-finance") {
+      askDeleteFinance(
+        Number(target.getAttribute("data-task-id")),
+        Number(target.getAttribute("data-index"))
+      );
+    } else if (action === "reset-prompt") {
+      resetPrompt(target.getAttribute("data-prompt"));
     } else if (action === "toggle") {
       toggleTask(Number(id));
     } else if (action === "status-filter") {
@@ -1717,7 +1887,7 @@
     var confirmCancel = document.getElementById("confirm-cancel");
     if (confirmCancel) {
       confirmCancel.addEventListener("click", function () {
-        state.pendingDeleteId = null;
+        state.pendingDelete = null;
         if (confirmDialog && confirmDialog.open) confirmDialog.close();
       });
     }
@@ -1771,8 +1941,11 @@
     });
 
     document.addEventListener("submit", function (event) {
-      if (event.target && event.target.id === "max-bot-form") {
+      if (!event.target) return;
+      if (event.target.id === "max-bot-form") {
         submitMaxBotForm(event);
+      } else if (event.target.id === "prompts-form") {
+        submitPromptsForm(event);
       }
     });
   }

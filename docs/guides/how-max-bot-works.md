@@ -51,23 +51,32 @@
    `purpose`, поэтому ссылка не работает как Bearer для API: страница
    `/portal/enter` отправляет токен на `POST /auth/portal-link`, получает
    обычный `access_token` и переходит на `/portal`.
-4. Команды: `/start`, `/portal`, `/account`, `/reset_password`, `/delete`,
-   `/stimul`, `/advice`, `/help`. `/reset_password` генерирует новый пароль
-   (старый bcrypt-хеш перезаписывается), `/delete` спрашивает подтверждение
-   inline-кнопками `delete_confirm` / `delete_cancel`. `/stimul` (и callback
-   `stimul`) вызывает `_send_stimul` (`generate_stimul` — LLM-промпт
-   дворецкого + fallback), `/advice` (callback `advice`) — `_send_advice`
+4. Команды: `/start`, `/portal`, `/tasks`, `/about`, `/reset_password`,
+   `/delete`, `/stimul`, `/advice`, `/help`. `/tasks` (и callback `tasks`)
+   вызывает `_send_tasks`: `list_open_tasks_for_bot` выбирает открытые задачи
+   (кроме `template_type="finance"`) и сортирует от старых к новым
+   (`due_at IS NULL`, `due_at ASC`, `created_at ASC`); `_format_tasks_text`
+   выводит `• DD.MM.YYYY HH:MM — Заголовок: описание` (без срока —
+   `без срока — Заголовок`). `/about` (и callback `about`) присылает
+   `ABOUT_TEXT` о возможностях и доступна до проверки регистрации.
+   `/reset_password` генерирует новый пароль (старый bcrypt-хеш
+   перезаписывается), `/delete` спрашивает подтверждение inline-кнопками
+   `delete_confirm` / `delete_cancel`. `/stimul` (и callback `stimul`)
+   вызывает `_send_stimul` (`generate_stimul` — LLM-промпт дворецкого +
+   fallback), `/advice` (callback `advice`) — `_send_advice`
    (`generate_advice` — промпт коуча + fallback); оба отправляют текст без
-   кнопок.
-   Полное меню `main_menu()` — «Открыть портал», «Аккаунт», «Сбросить
-   пароль», «Удалить аккаунт», «Дать пинка», «Дать совет», «Помощь» —
-  прикрепляется
-   только к ответу на `/start` / `bot_started`: в MAX нет постоянной
-   reply-клавиатуры, inline-кнопки живут только под сообщением, поэтому
-   остальные ответы бота (включая ответы воркера) идут без кнопок, чтобы чат
-   не превращался в ленту меню. У `/portal` и `/account` — одна
-   кнопка-ссылка «Открыть портал». Меню команд «/» обновляется через
-   `PATCH /me/commands` (`BOT_COMMANDS` включает `stimul`).
+   кнопок. Промпты и лимиты символов берутся из `users` (настраиваются через
+   `GET/PUT /settings/prompts`).
+   Полное меню `main_menu()` — «Открыть портал», «Задачи», «Сбросить
+   пароль», «Удалить аккаунт», «Дать пинка», «Дать совет», «О проекте»,
+   «Помощь» — прикрепляется только к ответу на `/start` / `bot_started`: в
+   MAX нет постоянной reply-клавиатуры, inline-кнопки живут только под
+   сообщением, поэтому остальные ответы бота (включая ответы воркера) идут
+   без кнопок, чтобы чат не превращался в ленту меню. Кнопка «Задачи»
+   заменила «Аккаунт» (напоминание логина осталось в `/start`/`/portal`).
+   У `/portal` — одна кнопка-ссылка «Открыть портал». Меню команд «/»
+   обновляется через `PATCH /me/commands` (`BOT_COMMANDS` включает `tasks`,
+   `about`, `stimul`, `advice`).
 5. Подтверждение удаления (`delete_confirm`) → `accounts.delete_account`:
    удаляются `tasks`, `voice_messages`, `max_bots` и сам `User` (порядок
    важен из-за FK `tasks.voice_message_id → voice_messages.id`).
@@ -86,8 +95,9 @@
   напишите /start».
 - `message_callback`: на нажатие отвечает `POST /answers?callback_id=...`
   (`notification="Готово"`), затем выполняет действие (`delete`,
-  `delete_confirm`, `delete_cancel`, `account`, `portal`,
-  `reset_password`, `stimul`, `advice`, `help`).
+  `delete_confirm`, `delete_cancel`, `tasks`, `about`, `account`, `portal`,
+  `reset_password`, `stimul`, `advice`, `help`; `account` оставлен в
+  обработчике для старых кнопок, но в меню его заменила `tasks`).
 - Ошибки отправки в MAX логируются (`stage=send_error`) и не роняют webhook,
   чтобы MAX не ретраил и не дублировал события.
 

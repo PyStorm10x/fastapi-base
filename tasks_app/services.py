@@ -1,6 +1,9 @@
 from fastapi import HTTPException, status
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from services.extraction_mapping import map_to_task_fields
+from services.extraction_templates import FinanceExtraction
 from tasks_app import repository
 from tasks_app.models import Task
 from tasks_app.schemas import TaskCreate, TaskUpdate
@@ -38,3 +41,40 @@ async def update_task(session: AsyncSession, task: Task, payload: TaskUpdate) ->
 
 async def delete_task(session: AsyncSession, task: Task) -> None:
     await repository.delete(session, task)
+
+
+async def delete_finance_item(
+    session: AsyncSession, task: Task, item_index: int
+) -> Task | None:
+    """Удаляет одну финансовую операцию из extracted_data.items.
+
+    Если операций больше не осталось — удаляет задачу целиком и
+    возвращает None. Для чисто финансовых записей пересчитывает
+    заголовок и описание под оставшиеся операции.
+    """
+    data = dict(task.extracted_data or {})
+    items = list(data.get("items") or [])
+    if item_index < 0 or item_index >= len(items):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Finance item not found",
+        )
+    del items[item_index]
+    if not items:
+        if task.template_type == "task_finance":
+            # Объединённая запись остаётся задачей — просто без операций.
+            data["items"] = []
+            return await repository.update(session, task, {"extracted_data": data})
+        await repository.delete(session, task)
+        return None
+
+    data["items"] = items
+    values: dict = {"extracted_data": data}
+    if task.template_type == "finance":
+        try:
+            fields = map_to_task_fields(FinanceExtraction(items=items), "finance")
+            values["title"] = fields["title"]
+            values["description"] = fields["description"]
+        except ValidationError:
+            pass
+    return await repository.update(session, task, values)

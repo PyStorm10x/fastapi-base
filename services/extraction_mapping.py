@@ -9,7 +9,10 @@ from services.extraction_templates import (
     FinanceItem,
     ShiftHandoverExtraction,
     TaskExtraction,
+    TaskFinanceExtraction,
 )
+
+NOT_RECOGNIZED_TITLE = "Не удалось распознать задачу"
 
 
 def _summary_field_report(extraction: FieldReportExtraction) -> str:
@@ -122,7 +125,61 @@ def _map_finance(extraction: FinanceExtraction) -> dict[str, Any]:
     }
 
 
+def _map_task_finance(extraction: Any) -> dict[str, Any]:
+    # Устойчивость к старым/упрощённым LLM-клиентам (и тестам), которые
+    # вернули модель одного из объединённых шаблонов.
+    if isinstance(extraction, TaskExtraction):
+        fields = _map_task(extraction)
+        fields["template_type"] = "task"
+        fields["finance_title"] = None
+        return fields
+    if isinstance(extraction, FinanceExtraction):
+        fields = _map_finance(extraction)
+        fields["template_type"] = "finance"
+        fields["finance_title"] = fields["title"]
+        return fields
+    if not isinstance(extraction, TaskFinanceExtraction):
+        raise TypeError(f"Unsupported extraction model: {type(extraction).__name__}")
+
+    finance_fields: dict[str, Any] | None = None
+    if extraction.items:
+        finance_fields = _map_finance(
+            FinanceExtraction(items=extraction.items, raw_notes=extraction.raw_notes)
+        )
+
+    title = (extraction.title or "").strip()
+    if title and title != NOT_RECOGNIZED_TITLE:
+        description = extraction.description
+        if not description and finance_fields:
+            description = finance_fields["description"]
+        if not description:
+            description = extraction.raw_notes
+        return {
+            "title": title,
+            "description": description,
+            "due_at": extraction.due_at,
+            "assignee": extraction.assignee,
+            "template_type": "task_finance",
+            "finance_title": finance_fields["title"] if finance_fields else None,
+        }
+
+    if finance_fields:
+        finance_fields["template_type"] = "finance"
+        finance_fields["finance_title"] = finance_fields["title"]
+        return finance_fields
+
+    return {
+        "title": NOT_RECOGNIZED_TITLE,
+        "description": extraction.raw_notes,
+        "due_at": None,
+        "assignee": None,
+        "template_type": "task_finance",
+        "finance_title": None,
+    }
+
+
 _MAPPERS: dict[str, Any] = {
+    "task_finance": _map_task_finance,
     "task": _map_task,
     "crm_activity": _map_crm_activity,
     "field_report": _map_field_report,

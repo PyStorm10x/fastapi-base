@@ -4,7 +4,8 @@
 портала привязан к MAX user_id (один MAX-пользователь = один аккаунт):
 пользователь пишет /start — бот создаёт аккаунт, присылает логин, пароль
 и кнопку-ссылку, которая сразу входит в аккаунт на портале. В меню бота
-(PATCH /me/commands) есть /portal, /account, /reset_password, /delete.
+(PATCH /me/commands) есть /portal, /tasks, /about, /stimul, /advice,
+/reset_password, /delete.
 """
 
 import hmac
@@ -27,6 +28,7 @@ from max_integration.client import (
 from max_integration.webhook import handle_message_created
 from services.llm import LLMClient, get_llm_client
 from services.motivation import generate_advice, generate_stimul
+from tasks_app import repository as tasks_repository
 from users_app import repository
 from users_app.models import User
 
@@ -39,7 +41,8 @@ router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 BOT_COMMANDS = [
     {"name": "start", "description": "Создать аккаунт и открыть портал"},
     {"name": "portal", "description": "Перейти на портал"},
-    {"name": "account", "description": "Мой логин и вход"},
+    {"name": "tasks", "description": "Актуальные задачи списком"},
+    {"name": "about", "description": "О проекте и его возможностях"},
     {"name": "stimul", "description": "Дать пинка: разбор задач и финансов"},
     {"name": "advice", "description": "Дать совет: разбор планов и финансов"},
     {"name": "reset_password", "description": "Сбросить пароль"},
@@ -50,13 +53,39 @@ BOT_COMMANDS = [
 HELP_TEXT = (
     "Что я умею:\n"
     "• Пришлите голосовое, текст, фото или документ — я создам задачу "
-    "на портале.\n"
+    "или учту финансовую операцию на портале.\n"
     "• /portal — открыть портал (вход по ссылке, без пароля).\n"
-    "• /account — логин и ссылка для входа.\n"
+    "• /tasks — список актуальных задач.\n"
+    "• /about — о проекте и его возможностях.\n"
     "• /stimul — дать пинка: разбор задач и финансов.\n"
     "• /advice — дать совет: разбор планов и финансов от коуча.\n"
     "• /reset_password — новый пароль.\n"
     "• /delete — удалить аккаунт и все данные."
+)
+
+ABOUT_TEXT = (
+    "«Слово в дело» — голосовой помощник, который превращает сказанное "
+    "в дела и порядок в финансах.\n\n"
+    "Задачи. Пришлите голосовое, текст, фото или документ — бот выделит "
+    "суть, срок и исполнителя, создаст задачу и пришлёт подтверждение. "
+    "На портале задачи можно редактировать, отмечать выполненными и "
+    "следить за сроками.\n\n"
+    "Финансы. Отправьте чек или выписку прямо из приложения банка — "
+    "фото, PDF или текстом. Бот распознает, где приход, где расход, "
+    "а где перевод, как внимательный банковский работник: сумма, "
+    "категория, контрагент, способ оплаты и дата. Можно просто написать "
+    "или сказать голосом: «Потратил 3500 на материалы». На портале — "
+    "доходы, расходы, баланс и фильтры.\n\n"
+    "Другие шаблоны. Для работы доступны CRM-активность (звонок, "
+    "встреча, следующий шаг), отчёт с объекта и передача смены. "
+    "Шаблон переключается в настройках портала.\n\n"
+    "Портал: /portal — вход по ссылке, /tasks — актуальные задачи, "
+    "/stimul — получить пинка, /advice — совет коуча, /help — справка."
+)
+
+EMPTY_TASKS_TEXT = (
+    "Актуальных задач нет. Пришлите голосовое, текст, фото или документ — "
+    "я создам задачу."
 )
 
 NEED_START_TEXT = "Сначала напишите /start — я создам аккаунт портала."
@@ -94,7 +123,7 @@ def main_menu(portal_url: str | None = None) -> list[list[dict]]:
             "payload": "portal",
         }
     return [
-        [portal_button, {"type": "callback", "text": "Аккаунт", "payload": "account"}],
+        [portal_button, {"type": "callback", "text": "Задачи", "payload": "tasks"}],
         [
             {
                 "type": "callback",
@@ -112,6 +141,7 @@ def main_menu(portal_url: str | None = None) -> list[list[dict]]:
             {"type": "callback", "text": "Дать совет", "payload": "advice"},
         ],
         [
+            {"type": "callback", "text": "О проекте", "payload": "about"},
             {"type": "callback", "text": "Помощь", "payload": "help"},
         ],
     ]
@@ -322,6 +352,36 @@ async def _send_advice(
     await _send(max_client, chat_id, text)
 
 
+def _format_tasks_text(tasks: list) -> str:
+    """Список актуальных задач: дата, время, задача и описание в строчку."""
+    if not tasks:
+        return EMPTY_TASKS_TEXT
+    lines = [
+        f"Актуальные задачи ({len(tasks)}):",
+        "",
+    ]
+    for task in tasks:
+        when = task.due_at.strftime("%d.%m.%Y %H:%M") if task.due_at else "без срока"
+        line = f"• {when} — {task.title}"
+        description = (task.description or "").strip().replace("\n", " ")
+        if description:
+            if len(description) > 120:
+                description = description[:119].rstrip() + "…"
+            line += f": {description}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+async def _send_tasks(
+    session: AsyncSession,
+    max_client: MaxClient,
+    user: User,
+    chat_id: str | None,
+) -> None:
+    tasks = await tasks_repository.list_open_tasks_for_bot(session, user.id)
+    await _send(max_client, chat_id, _format_tasks_text(tasks))
+
+
 async def _handle_command(
     session: AsyncSession,
     max_client: MaxClient,
@@ -339,6 +399,9 @@ async def _handle_command(
     if command == "/help":
         await _send(max_client, chat_id, HELP_TEXT)
         return
+    if command == "/about":
+        await _send(max_client, chat_id, ABOUT_TEXT)
+        return
     if user is None:
         await _send(max_client, chat_id, NEED_START_TEXT)
         return
@@ -346,6 +409,8 @@ async def _handle_command(
 
     if command == "/portal":
         await _send_portal(max_client, user, chat_id)
+    elif command == "/tasks":
+        await _send_tasks(session, max_client, user, chat_id)
     elif command == "/stimul":
         await _send_stimul(session, max_client, user, chat_id, llm)
     elif command == "/advice":
@@ -472,6 +537,10 @@ async def _handle_callback(
         )
     elif callback_payload == "portal":
         await _send_portal(max_client, user, chat_id)
+    elif callback_payload == "tasks":
+        await _send_tasks(session, max_client, user, chat_id)
+    elif callback_payload == "about":
+        await _send(max_client, chat_id, ABOUT_TEXT)
     elif callback_payload == "stimul":
         await _send_stimul(session, max_client, user, chat_id, llm)
     elif callback_payload == "advice":

@@ -25,6 +25,11 @@ from tasks_app.models import Task, TaskStatus
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_STIMUL_MAX_CHARS = 1200
+DEFAULT_ADVICE_MAX_CHARS = 2000
+MIN_PROMPT_CHARS = 100
+MAX_PROMPT_CHARS = 10000
+
 
 @dataclass
 class UserStats:
@@ -188,6 +193,30 @@ def _clean_generated(text: str, max_paragraphs: int) -> str:
     if len(paragraphs) > max_paragraphs:
         paragraphs = paragraphs[:max_paragraphs]
     return "\n\n".join(paragraphs)
+
+
+def _truncate_chars(text: str, max_chars: int) -> str:
+    """Обрезает текст до лимита символов, стараясь не рвать слово."""
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    cut = text[: max_chars - 1].rstrip()
+    space = cut.rfind(" ")
+    if space > max_chars // 2:
+        cut = cut[:space].rstrip()
+    return cut + "…"
+
+
+def _user_prompt(user: Any, attr: str, default: str) -> str:
+    custom = (getattr(user, attr, None) or "").strip()
+    return custom or default
+
+
+def _user_max_chars(user: Any, attr: str, default: int) -> int:
+    try:
+        value = int(getattr(user, attr, None))
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
 
 
 def build_stats_context(stats: UserStats, name: str | None = None) -> str:
@@ -499,13 +528,19 @@ async def generate_stimul(
 ) -> str:
     """«Дать пинка»: LLM (дворецкий) с fallback на детерминированный текст."""
     stats = await collect_user_stats(session, user.id)
-    fallback = build_stimul_text(stats, user.display_name)
+    max_chars = _user_max_chars(user, "stimul_max_chars", DEFAULT_STIMUL_MAX_CHARS)
+    fallback = _truncate_chars(build_stimul_text(stats, user.display_name), max_chars)
     if llm is None:
         return fallback
+    system_prompt = _user_prompt(user, "stimul_prompt", STIMUL_SYSTEM_PROMPT)
+    user_prompt = (
+        build_stimul_user_prompt(stats, user.display_name)
+        + f"\n\nОграничение: ответ не длиннее {max_chars} символов."
+    )
     try:
         raw = await llm.generate(
-            STIMUL_SYSTEM_PROMPT,
-            build_stimul_user_prompt(stats, user.display_name),
+            system_prompt,
+            user_prompt,
             temperature=0.95,
         )
     except LLMError as exc:
@@ -514,7 +549,7 @@ async def generate_stimul(
     except Exception as exc:  # noqa: BLE001
         logger.warning("stimul stage=llm_error error=%s", type(exc).__name__)
         return fallback
-    text = _clean_generated(raw, max_paragraphs=3)
+    text = _truncate_chars(_clean_generated(raw, max_paragraphs=3), max_chars)
     return text or fallback
 
 
@@ -525,13 +560,19 @@ async def generate_advice(
 ) -> str:
     """«Дать совет»: LLM (коуч-тренер) с fallback на детерминированный текст."""
     stats = await collect_user_stats(session, user.id)
-    fallback = build_advice_text(stats, user.display_name)
+    max_chars = _user_max_chars(user, "advice_max_chars", DEFAULT_ADVICE_MAX_CHARS)
+    fallback = _truncate_chars(build_advice_text(stats, user.display_name), max_chars)
     if llm is None:
         return fallback
+    system_prompt = _user_prompt(user, "advice_prompt", ADVICE_SYSTEM_PROMPT)
+    user_prompt = (
+        build_advice_user_prompt(stats, user.display_name)
+        + f"\n\nОграничение: ответ не длиннее {max_chars} символов."
+    )
     try:
         raw = await llm.generate(
-            ADVICE_SYSTEM_PROMPT,
-            build_advice_user_prompt(stats, user.display_name),
+            system_prompt,
+            user_prompt,
             temperature=0.7,
         )
     except LLMError as exc:
@@ -540,5 +581,5 @@ async def generate_advice(
     except Exception as exc:  # noqa: BLE001
         logger.warning("advice stage=llm_error error=%s", type(exc).__name__)
         return fallback
-    text = _clean_generated(raw, max_paragraphs=5)
+    text = _truncate_chars(_clean_generated(raw, max_paragraphs=5), max_chars)
     return text or fallback

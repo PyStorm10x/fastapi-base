@@ -490,7 +490,7 @@ async def test_document_xlsx_finance_creates_task(factory):
 
     tasks = await _tasks(factory)
     assert len(tasks) == 1
-    assert tasks[0].template_type == "finance"
+    assert tasks[0].template_type == "task_finance"
     assert len(tasks[0].extracted_data["items"]) == 2
     assert document.calls[0][1] == "report.xlsx"
 

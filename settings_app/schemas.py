@@ -38,3 +38,21 @@ class TemplateRead(BaseModel):
 
 class TemplateWrite(BaseModel):
     template: str = Field(min_length=1)
+
+
+class PromptsRead(BaseModel):
+    stimul_prompt: str
+    advice_prompt: str
+    stimul_default_prompt: str
+    advice_default_prompt: str
+    stimul_max_chars: int
+    advice_max_chars: int
+
+
+class PromptsWrite(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    stimul_prompt: str = Field(min_length=1, max_length=10000)
+    advice_prompt: str = Field(min_length=1, max_length=10000)
+    stimul_max_chars: int = Field(ge=100, le=10000)
+    advice_max_chars: int = Field(ge=100, le=10000)

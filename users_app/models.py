@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, String
+from sqlalchemy import DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from shared import Base
@@ -25,8 +25,24 @@ class User(Base):
     max_chat_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     extraction_template: Mapped[str] = mapped_column(
         String(64),
-        default="task",
-        server_default="task",
+        default="task_finance",
+        server_default="task_finance",
+        nullable=False,
+    )
+    # Пользовательские промпты для «Дать пинка» и «Дать совет» (None —
+    # используется встроенный промпт) и ограничение длины ответа.
+    stimul_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    advice_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    stimul_max_chars: Mapped[int] = mapped_column(
+        Integer,
+        default=1200,
+        server_default="1200",
+        nullable=False,
+    )
+    advice_max_chars: Mapped[int] = mapped_column(
+        Integer,
+        default=2000,
+        server_default="2000",
         nullable=False,
     )
     created_at: Mapped[datetime] = mapped_column(

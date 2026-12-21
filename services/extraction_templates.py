@@ -2,7 +2,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
+
+DEFAULT_TEMPLATE = "task_finance"
 
 
 class TaskExtraction(BaseModel):
@@ -77,11 +79,55 @@ class FinanceItem(BaseModel):
     payment_method: Literal["cash", "card", "transfer", "unknown"] | None = None
 
 
+def _dedupe_finance_items(items: list[FinanceItem]) -> list[FinanceItem]:
+    """Убирает точные дубли операций (LLM иногда повторяет строку чека)."""
+    seen: set[tuple[Any, ...]] = set()
+    unique: list[FinanceItem] = []
+    for item in items:
+        key = (
+            item.entry_type,
+            round(item.amount, 2),
+            item.currency,
+            item.category,
+            item.vendor,
+            item.occurred_at.date().isoformat() if item.occurred_at else None,
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(item)
+    return unique
+
+
 class FinanceExtraction(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     items: list[FinanceItem]
     raw_notes: str | None = None
+
+    @model_validator(mode="after")
+    def dedupe_items(self) -> "FinanceExtraction":
+        self.items = _dedupe_finance_items(self.items)
+        return self
+
+
+class TaskFinanceExtraction(BaseModel):
+    """Объединённый шаблон: задача и финансовые операции в одном сообщении."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Поля обязательны в JSON-схеме (strict-режим LLM), но могут быть null.
+    title: str | None
+    description: str | None
+    due_at: datetime | None
+    assignee: str | None
+    items: list[FinanceItem] = []
+    raw_notes: str | None = None
+
+    @model_validator(mode="after")
+    def dedupe_items(self) -> "TaskFinanceExtraction":
+        self.items = _dedupe_finance_items(self.items)
+        return self
 
 
 @dataclass(frozen=True)
@@ -96,6 +142,11 @@ class ExtractionTemplate:
 
 
 TEMPLATES: dict[str, ExtractionTemplate] = {
+    "task_finance": ExtractionTemplate(
+        name="task_finance",
+        title_ru="Задачи и финансы",
+        model_class=TaskFinanceExtraction,
+    ),
     "task": ExtractionTemplate(
         name="task",
         title_ru="Задача",
@@ -132,6 +183,12 @@ def get_template(name: str) -> ExtractionTemplate:
         raise KeyError(
             f"Unknown extraction template: {name!r}. Available: {available}"
         ) from exc
+
+
+# Шаблоны, которые показываются пользователю в настройках. «task» и
+# «finance» оставлены в реестре для старых задач и миграции, но заменены
+# объединённым «task_finance».
+HIDDEN_TEMPLATE_NAMES = frozenset({"task", "finance"})
 
 
 def list_templates() -> list[dict[str, Any]]:

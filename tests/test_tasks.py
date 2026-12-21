@@ -173,6 +173,143 @@ class _FakeWebSocket:
         self.messages.append(message)
 
 
+async def test_delete_finance_item_updates_and_removes_task(client, db_engine):
+    from tasks_app.models import Task
+
+    headers = await _auth_headers(client, "finance-del@example.com")
+    me = await client.get("/auth/me", headers=headers)
+    user_id = me.json()["id"]
+
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add(
+            Task(
+                user_id=user_id,
+                title="Финансы: 2 операции",
+                template_type="finance",
+                source="voice",
+                extracted_data={
+                    "items": [
+                        {
+                            "entry_type": "expense",
+                            "amount": 3500,
+                            "currency": "RUB",
+                        },
+                        {
+                            "entry_type": "income",
+                            "amount": 50000,
+                            "currency": "RUB",
+                        },
+                    ]
+                },
+            )
+        )
+        await session.commit()
+
+    listed = await client.get("/tasks", headers=headers)
+    task_id = listed.json()["items"][0]["id"]
+
+    first = await client.delete(f"/tasks/{task_id}/finance/0", headers=headers)
+    assert first.status_code == 200
+    data = first.json()
+    assert data["title"] == "Доход: 50000 RUB"
+    assert len(data["extracted_data"]["items"]) == 1
+    assert data["extracted_data"]["items"][0]["entry_type"] == "income"
+
+    # Удаление последней операции удаляет задачу целиком.
+    second = await client.delete(f"/tasks/{task_id}/finance/0", headers=headers)
+    assert second.status_code == 200
+    assert second.json() is None
+    fetched = await client.get(f"/tasks/{task_id}", headers=headers)
+    assert fetched.status_code == 404
+
+
+async def test_delete_finance_item_validation_and_isolation(client, db_engine):
+    from tasks_app.models import Task
+
+    headers_a = await _auth_headers(client, "finance-a@example.com")
+    headers_b = await _auth_headers(client, "finance-b@example.com")
+    me = await client.get("/auth/me", headers=headers_a)
+    user_id = me.json()["id"]
+
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add(
+            Task(
+                user_id=user_id,
+                title="Финансы: 1 операция",
+                template_type="finance",
+                source="voice",
+                extracted_data={
+                    "items": [
+                        {
+                            "entry_type": "expense",
+                            "amount": 100,
+                            "currency": "RUB",
+                        }
+                    ]
+                },
+            )
+        )
+        await session.commit()
+
+    listed = await client.get("/tasks", headers=headers_a)
+    task_id = listed.json()["items"][0]["id"]
+
+    bad_index = await client.delete(f"/tasks/{task_id}/finance/5", headers=headers_a)
+    assert bad_index.status_code == 404
+
+    foreign = await client.delete(f"/tasks/{task_id}/finance/0", headers=headers_b)
+    assert foreign.status_code == 404
+
+    still_there = await client.get(f"/tasks/{task_id}", headers=headers_a)
+    assert still_there.status_code == 200
+
+
+async def test_delete_finance_item_keeps_task_with_task_finance(client, db_engine):
+    from tasks_app.models import Task
+
+    headers = await _auth_headers(client, "finance-mixed@example.com")
+    me = await client.get("/auth/me", headers=headers)
+    user_id = me.json()["id"]
+
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add(
+            Task(
+                user_id=user_id,
+                title="Оплатить материалы",
+                description="Съездить в Леруа",
+                template_type="task_finance",
+                source="voice",
+                extracted_data={
+                    "title": "Оплатить материалы",
+                    "items": [
+                        {
+                            "entry_type": "expense",
+                            "amount": 3500,
+                            "currency": "RUB",
+                        }
+                    ],
+                },
+            )
+        )
+        await session.commit()
+
+    listed = await client.get("/tasks", headers=headers)
+    task_id = listed.json()["items"][0]["id"]
+
+    response = await client.delete(f"/tasks/{task_id}/finance/0", headers=headers)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["id"] == task_id
+    assert data["title"] == "Оплатить материалы"
+    assert data["extracted_data"]["items"] == []
+
+    fetched = await client.get(f"/tasks/{task_id}", headers=headers)
+    assert fetched.status_code == 200
+
+
 async def test_websocket_isolated_between_users():
     from tasks_app.websocket import ConnectionManager
 

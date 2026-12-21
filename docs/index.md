@@ -59,8 +59,8 @@
 |---|---|
 | [api/README.md](api/README.md) | Обзор API, аутентификация, формат ошибок |
 | [api/auth.md](api/auth.md) | `/auth/register`, `/auth/login`, `/auth/portal-link`, `/auth/me` |
-| [api/tasks.md](api/tasks.md) | `/tasks` CRUD |
-| [api/settings.md](api/settings.md) | `/settings/max`, `/settings/template` GET/PUT |
+| [api/tasks.md](api/tasks.md) | `/tasks` CRUD, `/tasks/{id}/finance/{index}`, `/tasks/stimul`, `/tasks/advice` |
+| [api/settings.md](api/settings.md) | `/settings/max`, `/settings/template`, `/settings/prompts` GET/PUT |
 | [api/webhooks.md](api/webhooks.md) | `/webhooks/max` (общий бот), `/webhooks/max/{user_id}` |
 | [api/websocket.md](api/websocket.md) | `/ws/tasks?token=<jwt>` |
 

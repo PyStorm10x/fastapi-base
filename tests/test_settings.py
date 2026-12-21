@@ -210,14 +210,13 @@ async def test_get_template_settings_returns_current_and_available(client):
     response = await client.get("/settings/template", headers=headers)
     assert response.status_code == 200
     data = response.json()
-    assert data["current"] == "task"
+    assert data["current"] == "task_finance"
     names = {item["name"] for item in data["available"]}
     assert names == {
-        "task",
+        "task_finance",
         "crm_activity",
         "field_report",
         "shift_handover",
-        "finance",
     }
     for item in data["available"]:
         assert item["title_ru"]
@@ -253,7 +252,20 @@ async def test_put_template_settings_unknown_returns_422(client):
     assert response.status_code == 422
 
     read = await client.get("/settings/template", headers=headers)
-    assert read.json()["current"] == "task"
+    assert read.json()["current"] == "task_finance"
+
+
+async def test_put_hidden_template_returns_422(client):
+    headers = await _auth_headers(client, "tpl-hidden@example.com")
+    for hidden in ("task", "finance"):
+        response = await client.put(
+            "/settings/template",
+            json={"template": hidden},
+            headers=headers,
+        )
+        assert response.status_code == 422
+    read = await client.get("/settings/template", headers=headers)
+    assert read.json()["current"] == "task_finance"
 
 
 async def test_put_template_settings_requires_auth(client):
@@ -275,7 +287,79 @@ async def test_template_settings_isolated_between_users(client):
     read_a = await client.get("/settings/template", headers=headers_a)
     read_b = await client.get("/settings/template", headers=headers_b)
     assert read_a.json()["current"] == "field_report"
-    assert read_b.json()["current"] == "task"
+    assert read_b.json()["current"] == "task_finance"
+
+
+async def test_get_prompt_settings_returns_defaults(client):
+    headers = await _auth_headers(client, "prompts-read@example.com")
+    response = await client.get("/settings/prompts", headers=headers)
+    assert response.status_code == 200
+    data = response.json()
+    assert "дворецк" in data["stimul_prompt"]
+    assert "коуч-тренер" in data["advice_prompt"]
+    assert data["stimul_prompt"] == data["stimul_default_prompt"]
+    assert data["advice_prompt"] == data["advice_default_prompt"]
+    assert data["stimul_max_chars"] == 1200
+    assert data["advice_max_chars"] == 2000
+
+
+async def test_get_prompt_settings_requires_auth(client):
+    response = await client.get("/settings/prompts")
+    assert response.status_code == 401
+
+
+async def test_put_prompt_settings_updates_and_isolated(client):
+    headers_a = await _auth_headers(client, "prompts-a@example.com")
+    headers_b = await _auth_headers(client, "prompts-b@example.com")
+    payload = {
+        "stimul_prompt": "Мой промпт для пинка",
+        "advice_prompt": "Мой промпт для совета",
+        "stimul_max_chars": 500,
+        "advice_max_chars": 900,
+    }
+    response = await client.put("/settings/prompts", json=payload, headers=headers_a)
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+    read_a = (await client.get("/settings/prompts", headers=headers_a)).json()
+    assert read_a["stimul_prompt"] == "Мой промпт для пинка"
+    assert read_a["advice_prompt"] == "Мой промпт для совета"
+    assert read_a["stimul_max_chars"] == 500
+    assert read_a["advice_max_chars"] == 900
+
+    read_b = (await client.get("/settings/prompts", headers=headers_b)).json()
+    assert read_b["stimul_prompt"] == read_b["stimul_default_prompt"]
+    assert read_b["advice_prompt"] == read_b["advice_default_prompt"]
+    assert read_b["stimul_max_chars"] == 1200
+    assert read_b["advice_max_chars"] == 2000
+
+
+async def test_put_prompt_settings_validates_limits(client):
+    headers = await _auth_headers(client, "prompts-bad@example.com")
+    response = await client.put(
+        "/settings/prompts",
+        json={
+            "stimul_prompt": "x",
+            "advice_prompt": "y",
+            "stimul_max_chars": 10,
+            "advice_max_chars": 99999,
+        },
+        headers=headers,
+    )
+    assert response.status_code == 422
+
+
+async def test_put_prompt_settings_requires_auth(client):
+    response = await client.put(
+        "/settings/prompts",
+        json={
+            "stimul_prompt": "x",
+            "advice_prompt": "y",
+            "stimul_max_chars": 500,
+            "advice_max_chars": 500,
+        },
+    )
+    assert response.status_code == 401
 
 
 async def test_portal_items_renders_badge_and_payload(client, db_engine):

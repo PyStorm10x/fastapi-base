@@ -93,6 +93,34 @@ def _truncate(value: str | None, limit: int) -> str | None:
 MSG_RETRY = "Не смог обработать голосовое, попробуйте ещё раз"
 MSG_NOT_RECOGNIZED = "Не смог распознать задачу, попробуйте переформулировать"
 MSG_XLS_UNSUPPORTED = "XLS не поддерживается, пришлите файл в формате XLSX"
+MSG_DUPLICATE_FILE = "Этот чек уже учтён — дубль не создаю."
+
+
+async def _find_duplicate_task(
+    session: Any,
+    voice: VoiceMessage,
+    *,
+    by_file_id: str | None = None,
+    by_transcript: str | None = None,
+) -> int | None:
+    """Ищет уже созданную задачу из такого же файла/чека этого пользователя."""
+    conditions = [
+        VoiceMessage.user_id == voice.user_id,
+        VoiceMessage.id != voice.id,
+    ]
+    if by_file_id is not None:
+        conditions.append(VoiceMessage.file_id == by_file_id)
+    if by_transcript is not None:
+        conditions.append(VoiceMessage.transcript == by_transcript)
+    if by_file_id is None and by_transcript is None:
+        return None
+    result = await session.scalar(
+        select(Task.id)
+        .join(VoiceMessage, Task.voice_message_id == VoiceMessage.id)
+        .where(*conditions)
+        .limit(1)
+    )
+    return int(result) if result is not None else None
 
 
 async def _set_voice_status(
@@ -134,6 +162,18 @@ def _build_reply(
             return MSG_NOT_RECOGNIZED
         due = _format_due(extraction.due_at) or "не указан"
         return f"Задача создана: {extraction.title}, срок: {due}"
+    if template.name == "task_finance":
+        title = (getattr(extraction, "title", None) or "").strip()
+        finance_title = fields.get("finance_title")
+        if title == NOT_RECOGNIZED_TITLE or (not title and not finance_title):
+            return MSG_NOT_RECOGNIZED
+        parts: list[str] = []
+        if title:
+            due = _format_due(extraction.due_at) or "не указан"
+            parts.append(f"Задача создана: {title}, срок: {due}")
+        if finance_title:
+            parts.append(finance_title)
+        return "; ".join(parts) or MSG_NOT_RECOGNIZED
     if template.name == "crm_activity":
         reply = (
             f"CRM-активность сохранена: {extraction.company_name}"
@@ -200,6 +240,33 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
             )
             await _set_voice_status(redis, voice.max_message_id, "failed")
             return
+
+        # Повторная отправка того же файла (чека) — не плодим дубль.
+        if voice.file_id and voice.message_type in ("image", "document"):
+            duplicate_task_id = await _find_duplicate_task(
+                session,
+                voice,
+                by_file_id=voice.file_id,
+            )
+            if duplicate_task_id is not None:
+                logger.info(
+                    "voice_message_id=%s stage=duplicate_file task_id=%s",
+                    voice_message_id,
+                    duplicate_task_id,
+                )
+                await _set_voice_status(
+                    redis,
+                    voice.max_message_id,
+                    "done",
+                    task_id=duplicate_task_id,
+                )
+                await _send_reply(
+                    max_client,
+                    bot_token,
+                    voice.chat_id,
+                    MSG_DUPLICATE_FILE,
+                )
+                return
         vision_provider: VisionProvider = ctx["vision_provider"]
         document_provider: DocumentProvider = ctx["document_provider"]
 
@@ -457,9 +524,41 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
         voice.transcript = transcript
         await session.commit()
 
+        # Тот же чек, распознанный в другой раз (другой файл/токен) —
+        # сравниваем текст и не создаём дубль.
+        if voice.message_type in ("image", "document"):
+            duplicate_task_id = await _find_duplicate_task(
+                session,
+                voice,
+                by_transcript=transcript,
+            )
+            if duplicate_task_id is not None:
+                logger.info(
+                    "voice_message_id=%s stage=duplicate_transcript task_id=%s",
+                    voice_message_id,
+                    duplicate_task_id,
+                )
+                await _set_voice_status(
+                    redis,
+                    voice.max_message_id,
+                    "done",
+                    task_id=duplicate_task_id,
+                )
+                await _send_reply(
+                    max_client,
+                    bot_token,
+                    voice.chat_id,
+                    MSG_DUPLICATE_FILE,
+                )
+                return
+
         # 3. Выбор шаблона извлечения пользователя
         user = await session.get(User, voice.user_id)
-        template_name = user.extraction_template if user else "task"
+        template_name = user.extraction_template if user else "task_finance"
+        # Раздельные «task» и «finance» объединены в «task_finance»:
+        # старые значения в БД (до миграции) обрабатываются так же.
+        if template_name in ("task", "finance"):
+            template_name = "task_finance"
         try:
             template = get_template(template_name)
         except KeyError as exc:
@@ -476,6 +575,9 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                 MSG_RETRY,
             )
             return
+        # Старые пользователи могли остаться на раздельных шаблонах —
+        # объединённый «Задачи и финансы» поддерживает оба сценария.
+        logger.info("voice_message_id=%s template=%s", voice_message_id, template.name)
 
         # 4. LLM с retry (только retryable)
         logger.info(
@@ -514,7 +616,7 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
             description=fields["description"],
             due_at=fields["due_at"],
             assignee=_truncate(fields["assignee"], _MAX_ASSIGNEE_LEN),
-            template_type=template.name,
+            template_type=fields.get("template_type", template.name),
             extracted_data=extraction.model_dump(mode="json"),
             source=TaskSource.voice,
             status=TaskStatus.open,

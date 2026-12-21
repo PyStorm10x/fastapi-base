@@ -55,8 +55,8 @@ Webhook регистрируется при старте приложения (`
 | `update_type` | Что делает бот |
 |---|---|
 | `bot_started` | Создаёт аккаунт портала по `user.user_id` (или находит существующий), присылает логин, пароль (только при создании) и кнопку-ссылку «Открыть портал». |
-| `message_created` | Команды `/start`, `/portal`, `/account`, `/reset_password`, `/delete`, `/help`. Текст/голос/фото/документ от зарегистрированного пользователя — дальше в общую обработку (`handle_message_created`: `voice_messages` → ARQ `process_voice`). От незарегистрированного — ответ «Сначала напишите /start». В групповых чатах игнорируется. |
-| `message_callback` | Inline-кнопки: `delete` (спросить подтверждение), `delete_confirm` (удалить аккаунт и данные), `delete_cancel`, `account`, `portal`, `reset_password`. На нажатие отвечает `POST /answers` (`callback_id`). |
+| `message_created` | Команды `/start`, `/portal`, `/tasks`, `/about`, `/reset_password`, `/delete`, `/stimul`, `/advice`, `/help`. `/tasks` присылает актуальные открытые задачи от старых к новым (`DD.MM.YYYY HH:MM — Заголовок: описание`), `/about` — рассказ о возможностях (до проверки регистрации). Текст/голос/фото/документ от зарегистрированного пользователя — дальше в общую обработку (`handle_message_created`: `voice_messages` → ARQ `process_voice`). От незарегистрированного — ответ «Сначала напишите /start». В групповых чатах игнорируется. |
+| `message_callback` | Inline-кнопки: `delete` (спросить подтверждение), `delete_confirm` (удалить аккаунт и данные), `delete_cancel`, `tasks`, `about`, `portal`, `reset_password`, `stimul`, `advice`, `help`. На нажатие отвечает `POST /answers` (`callback_id`). Кнопка «Задачи» заменила «Аккаунт», добавлена «О проекте». |
 
 Аккаунт привязан к MAX `user_id` (`users.max_user_id`, UNIQUE): один
 MAX-пользователь — один аккаунт портала. Логин генерируется как

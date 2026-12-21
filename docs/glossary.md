@@ -75,18 +75,20 @@
 
 | Термин | Определение |
 |---|---|
-| **extraction_template** | Поле `users.extraction_template` (`String(64)`, `default='task'`) — выбранный пользователем шаблон извлечения. Меняется через `GET/PUT /settings/template`. См. [ADR-0016](adr/0016-extraction-templates.md). |
-| **template_type** | Поле `tasks.template_type` (`String(64)`, `default='task'`) — имя шаблона, по которому извлечена задача (`task`, `crm_activity`, `field_report`, `shift_handover`). |
-| **extracted_data** | Поле `tasks.extracted_data` (`JSON`, nullable) — полный payload от LLM (`model_dump(mode="json")`); для голосовых заполняется для всех шаблонов, включая `task`. |
+| **extraction_template** | Поле `users.extraction_template` (`String(64)`, `default='task_finance'`) — выбранный пользователем шаблон извлечения. Меняется через `GET/PUT /settings/template`; скрытые `task`/`finance` не доступны. См. [ADR-0016](adr/0016-extraction-templates.md). |
+| **template_type** | Поле `tasks.template_type` (`String(64)`, `default='task_finance'`) — имя шаблона, по которому извлечена задача (`task_finance`, `crm_activity`, `field_report`, `shift_handover`; у старых задач — `task`, `finance`). |
+| **extracted_data** | Поле `tasks.extracted_data` (`JSON`, nullable) — полный payload от LLM (`model_dump(mode="json")`); для сообщений заполняется для всех шаблонов; для `task_finance` содержит поля задачи и `items`. |
 | **ExtractionTemplate** | Frozen dataclass в `services/extraction_templates.py`: `name`, `title_ru`, `model_class` и свойство `json_schema` (`model_class.model_json_schema()`). |
 | **CrmActivityExtraction** | Pydantic-модель CRM-активности: `company_name`, `contact_person`, `next_action`, `next_action_date`, `deal_value`, `sentiment`, `raw_notes`. |
 | **FieldReportExtraction** | Pydantic-модель полевого отчёта: `report_type`, `expenses`, `incidents`, `raw_notes`. |
 | **ShiftHandoverExtraction** | Pydantic-модель передачи смены: `shift_status`, `equipment_issues`, `inventory_notes`, `safety_incidents`, `next_shift_recommendations`. |
 | **ExpenseItem / IncidentItem** | Вложенные Pydantic-модели для `FieldReportExtraction`: строка расхода (`amount`, `currency`, `category`, `vendor`, `payment_method`, `object`) и инцидент (`description`, `priority`, `assignee`). |
-| **FinanceExtraction** | Pydantic-модель шаблона `finance`: `items: list[FinanceItem]` и `raw_notes` (`extra="forbid"`). См. [ADR-0018](adr/0018-finance-extraction.md). |
-| **FinanceItem** | Элемент списка операций в `FinanceExtraction`: `entry_type`, `amount`, `currency` (`"RUB"`), `category`, `description`, `occurred_at`, `vendor`, `payment_method`. |
+| **TaskFinanceExtraction** | Pydantic-модель объединённого шаблона `task_finance` («Задачи и финансы»): `title`, `description`, `due_at`, `assignee` (обязательные, nullable), `items: list[FinanceItem]`, `raw_notes`; одинаковые операции дедуплицируются. |
+| **FinanceExtraction** | Pydantic-модель старого шаблона `finance`: `items: list[FinanceItem]` и `raw_notes` (`extra="forbid"`); скрыта из настроек. См. [ADR-0018](adr/0018-finance-extraction.md). |
+| **FinanceItem** | Элемент списка операций в `TaskFinanceExtraction`/`FinanceExtraction`: `entry_type`, `amount`, `currency` (`"RUB"`), `category`, `description`, `occurred_at`, `vendor`, `payment_method`. |
 | **entry_type** | Поле `FinanceItem` — тип финансовой операции: `income` (доход) или `expense` (расход). В портале отображается как «Доход»/«Расход». |
-| **map_to_task_fields** | Функция в `services/extraction_mapping.py`: маппит payload шаблона в базовые поля `Task` (`title`, `description`, `due_at`, `assignee`). Для `finance` — `_map_finance`. |
+| **map_to_task_fields** | Функция в `services/extraction_mapping.py`: маппит payload шаблона в базовые поля `Task` (`title`, `description`, `due_at`, `assignee`). Для `task_finance` — `_map_task_finance`, для `finance` — `_map_finance`. |
+| **stimul_prompt / advice_prompt** | Поля `users` (Text, nullable) — пользовательские промпты для «Дать пинка» и «Дать совет»; `stimul_max_chars`/`advice_max_chars` — лимиты длины ответа. API: `GET/PUT /settings/prompts`. |
 
 ## Мультимедиа и документы
 

@@ -145,12 +145,12 @@ curl -X PUT http://localhost:8000/settings/max \
 
 ```json
 {
-  "current": "task",
+  "current": "task_finance",
   "available": [
     {
-      "name": "task",
-      "title_ru": "Задача",
-      "json_schema": {"properties": {"title": {"title": "Title", "type": "string"}}, "required": ["title"], "type": "object"}
+      "name": "task_finance",
+      "title_ru": "Задачи и финансы",
+      "json_schema": {"properties": {"title": {"title": "Title", "type": ["string", "null"]}}, "required": ["title", "description", "due_at", "assignee"], "type": "object"}
     },
     {
       "name": "crm_activity",
@@ -171,8 +171,11 @@ curl -X PUT http://localhost:8000/settings/max \
 }
 ```
 
-`current` — значение `users.extraction_template` (по умолчанию `task`).
-`json_schema` — `model_json_schema()` соответствующей Pydantic-модели.
+`current` — значение `users.extraction_template` (по умолчанию
+`task_finance`). `available` не содержит скрытых шаблонов `task` и `finance`:
+для пользователя они объединены в `task_finance` (бот сам различает задачу,
+финансовую операцию и комбинацию). `json_schema` — `model_json_schema()`
+соответствующей Pydantic-модели.
 
 **Ошибки:**
 
@@ -198,7 +201,7 @@ curl http://localhost:8000/settings/template \
 `settings_app/router.py` (`write_template_settings`),
 `settings_app/services.py::set_extraction_template`. Имя проверяется по
 реестру `TEMPLATES` (`services/extraction_templates.py`); сохраняется в
-`users.extraction_template`. Шаблон меняет обработку только новых голосовых —
+`users.extraction_template`. Шаблон меняет обработку только новых сообщений —
 уже созданные задачи сохраняют прежний `template_type`.
 
 **Тело запроса** (`TemplateWrite`, `settings_app/schemas.py`):
@@ -209,8 +212,9 @@ curl http://localhost:8000/settings/template \
 }
 ```
 
-Допустимые значения: `task`, `crm_activity`, `field_report`,
-`shift_handover`.
+Допустимые значения: `task_finance`, `crm_activity`, `field_report`,
+`shift_handover`. Скрытые `task` и `finance` отклоняются с 422 (для
+совместимости они остаются в реестре и в старых задачах).
 
 **Ответ 200** (`MaxBotSettingsSaved`):
 
@@ -225,7 +229,7 @@ curl http://localhost:8000/settings/template \
 | Код | Когда | Тело |
 |---|---|---|
 | 401 | Нет/битый JWT | `{"detail": "Could not validate credentials"}` |
-| 422 | Неизвестный шаблон или пустое поле | `{"detail": "Unknown template: ..."}` / `{"detail": [...]}` |
+| 422 | Неизвестный/скрытый шаблон или пустое поле | `{"detail": "Unknown template: ..."}` / `{"detail": "Template is not available: ..."}` / `{"detail": [...]}` |
 
 **Пример curl:**
 
@@ -237,6 +241,65 @@ curl -X PUT http://localhost:8000/settings/template \
 ```
 
 Исходный код: `settings_app/router.py`, `settings_app/services.py`, `services/extraction_templates.py`
+
+---
+
+### GET /settings/prompts
+
+**Аутентификация:** Bearer JWT
+**Описание:** Промпты и лимиты длины ответа для «Дать пинка» (`/tasks/stimul`)
+и «Дать совет» (`/tasks/advice`). Код: `settings_app/router.py`
+(`read_prompt_settings`), `settings_app/services.py::get_prompt_settings`.
+
+**Ответ 200** (`PromptsRead`, `settings_app/schemas.py`):
+
+```json
+{
+  "stimul_prompt": "Ты — старый британский дворецкий...",
+  "advice_prompt": "Ты — личный коуч-тренер...",
+  "stimul_default_prompt": "Ты — старый британский дворецкий...",
+  "advice_default_prompt": "Ты — личный коуч-тренер...",
+  "stimul_max_chars": 1200,
+  "advice_max_chars": 2000
+}
+```
+
+Если пользователь не менял промпт, возвращается дефолтный текст (и он же в
+`*_default_prompt`). Лимиты по умолчанию: 1200 и 2000 символов.
+
+**Ошибки:** 401 — нет/битый токен.
+
+---
+
+### PUT /settings/prompts
+
+**Аутентификация:** Bearer JWT
+**Описание:** Сохранить пользовательские промпты и лимиты длины. Код:
+`settings_app/router.py` (`write_prompt_settings`),
+`settings_app/services.py::set_prompt_settings`.
+
+**Тело запроса** (`PromptsWrite`): все четыре поля обязательны —
+`stimul_prompt`, `advice_prompt` (1..10000 символов) и `stimul_max_chars`,
+`advice_max_chars` (100..10000). Промпт подставляется как system-сообщение
+LLM, лимит добавляется в user-сообщение («ответ не длиннее N символов») и
+дополнительно обрезается по границе слова с «…».
+
+```json
+{
+  "stimul_prompt": "Ты — строгий наставник...",
+  "advice_prompt": "Ты — коуч...",
+  "stimul_max_chars": 800,
+  "advice_max_chars": 1500
+}
+```
+
+**Ответ 200** (`MaxBotSettingsSaved`): `{"ok": true}`.
+
+**Ошибки:** 401 — нет/битый токен; 422 — пустой промпт или лимит вне
+диапазона.
+
+Исходный код: `settings_app/router.py`, `settings_app/services.py`,
+`services/motivation.py`
 
 ## Связанные документы
 

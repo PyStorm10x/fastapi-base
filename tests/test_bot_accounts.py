@@ -241,20 +241,22 @@ async def test_bot_started_creates_account_and_shows_credentials(
     texts = [button["text"] for button in flat]
     assert texts == [
         "Открыть портал",
-        "Аккаунт",
+        "Задачи",
         "Сбросить пароль",
         "Удалить аккаунт",
         "Дать пинка",
         "Дать совет",
+        "О проекте",
         "Помощь",
     ]
     callbacks = {button["payload"] for button in flat if button["type"] == "callback"}
     assert callbacks == {
-        "account",
+        "tasks",
         "reset_password",
         "delete",
         "stimul",
         "advice",
+        "about",
         "help",
     }
 
@@ -632,6 +634,119 @@ async def test_advice_command_and_callback_send_advice(
     assert "3–5 конкретных дел" in callback_message["text"]
 
 
+async def test_tasks_command_and_callback_send_open_tasks_sorted(
+    client, fake_max, global_bot, db_engine
+):
+    from datetime import UTC, datetime
+
+    await client.post("/webhooks/max", json=_bot_started(), headers=_headers())
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with factory() as session:
+        user = await session.scalar(select(User))
+        session.add_all(
+            [
+                Task(
+                    user_id=user.id,
+                    title="Поздняя задача",
+                    description="Описание поздней",
+                    status="open",
+                    source="text",
+                    due_at=datetime(2026, 12, 20, 15, 30, tzinfo=UTC),
+                ),
+                Task(
+                    user_id=user.id,
+                    title="Ранняя задача",
+                    description="Описание ранней",
+                    status="open",
+                    source="text",
+                    due_at=datetime(2026, 12, 10, 9, 0, tzinfo=UTC),
+                ),
+                Task(
+                    user_id=user.id,
+                    title="Без срока",
+                    status="open",
+                    source="text",
+                ),
+                Task(
+                    user_id=user.id,
+                    title="Выполненная",
+                    status="done",
+                    source="text",
+                ),
+                Task(
+                    user_id=user.id,
+                    title="Расход: 3500 RUB",
+                    status="open",
+                    source="voice",
+                    template_type="finance",
+                    extracted_data={
+                        "items": [
+                            {
+                                "entry_type": "expense",
+                                "amount": 3500,
+                                "currency": "RUB",
+                            }
+                        ]
+                    },
+                ),
+            ]
+        )
+        await session.commit()
+
+    await client.post(
+        "/webhooks/max",
+        json=_message_update("/tasks", mid="m-tasks"),
+        headers=_headers(),
+    )
+    message = fake_max.messages[-1]
+    assert message["buttons"] is None
+    text = message["text"]
+    assert "Актуальные задачи (3)" in text
+    assert "10.12.2026 09:00 — Ранняя задача: Описание ранней" in text
+    assert "20.12.2026 15:30 — Поздняя задача: Описание поздней" in text
+    assert "без срока — Без срока" in text
+    assert text.index("Ранняя задача") < text.index("Поздняя задача")
+    assert "Выполненная" not in text
+    assert "Расход: 3500 RUB" not in text
+
+    await client.post(
+        "/webhooks/max",
+        json=_callback_update("tasks", callback_id="cb-tasks"),
+        headers=_headers(),
+    )
+    callback_message = fake_max.messages[-1]
+    assert callback_message["buttons"] is None
+    assert "Ранняя задача" in callback_message["text"]
+
+
+async def test_about_command_and_callback_tell_about_project(
+    client, fake_max, global_bot
+):
+    await client.post("/webhooks/max", json=_bot_started(), headers=_headers())
+    await client.post(
+        "/webhooks/max",
+        json=_message_update("/about", mid="m-about"),
+        headers=_headers(),
+    )
+    message = fake_max.messages[-1]
+    assert message["buttons"] is None
+    text = message["text"]
+    assert "Задачи" in text
+    assert "Финансы" in text
+    assert "чек" in text
+    assert "перевод" in text
+    assert "CRM" in text
+
+    await client.post(
+        "/webhooks/max",
+        json=_callback_update("about", callback_id="cb-about"),
+        headers=_headers(),
+    )
+    callback_message = fake_max.messages[-1]
+    assert callback_message["buttons"] is None
+    assert "Слово в дело" in callback_message["text"]
+
+
 async def test_setup_global_bot_registers_webhook_and_menu(fake_max, global_bot):
     await bot_module.setup_global_bot(fake_max)
 
@@ -648,7 +763,16 @@ async def test_setup_global_bot_registers_webhook_and_menu(fake_max, global_bot)
 
     assert fake_max.commands is not None
     names = [command["name"] for command in fake_max.commands]
-    assert {"start", "portal", "delete", "stimul", "advice"} <= set(names)
+    assert {
+        "start",
+        "portal",
+        "tasks",
+        "about",
+        "delete",
+        "stimul",
+        "advice",
+    } <= set(names)
+    assert "account" not in names
     assert len(names) <= 32
 
 

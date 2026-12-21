@@ -155,20 +155,38 @@ else:  # voice (default) — существующий flow: get_file → STT
   `stub`; неизвестное → warning + stub). Принудительный выбор формата —
   только провайдер без fallback; `auto` — `FallbackDocumentProvider`.
 
-### 6. Шаблон `finance` ([ADR-0018](../adr/0018-finance-extraction.md))
+### 6. Шаблон `task_finance` ([ADR-0018](../adr/0018-finance-extraction.md))
 
-- `FinanceExtraction(items: list[FinanceItem], raw_notes)` с
-  `extra="forbid"`;
+Для пользователя «Задачи» и «Финансы» объединены в один шаблон
+`task_finance` (по умолчанию): не нужно переключать шаблон, чтобы скинуть
+чек, выписку, перевод или обычную задачу.
+
+- `TaskFinanceExtraction(title, description, due_at, assignee, items,
+  raw_notes)` с `extra="forbid"`: `title/description/due_at/assignee` —
+  обязательные, но nullable (strict-схема GigaChat), `items` — список
+  операций (может быть пустым);
+- `FinanceExtraction(items: list[FinanceItem], raw_notes)` и `FinanceItem`
+  остаются в реестре (скрыты из выбора в настройках) для старых задач;
 - `FinanceItem`: `entry_type` (`income` | `expense`), `amount`, `currency`
   (`"RUB"`), `category`, `description`, `occurred_at`, `vendor`,
   `payment_method` (`cash` | `card` | `transfer` | `unknown`);
 - одна запись `Task` с `items` (не отдельные задачи на каждую операцию);
-- маппинг (`services/extraction_mapping.py::_map_finance`): одна операция →
-  `«Доход: 3500 RUB»` / `«Расход: 3500 RUB»`; несколько →
-  `«Финансы: N операций»` (с плюрализацией); пусто → `«Финансы: 0 операций»`;
-  `due_at=None`, `assignee=None`;
-- ответ в MAX — `fields["title"]` (без двойного префикса «Сохранено»);
-- в портале — таблица `Тип | Сумма | Валюта | Категория | Контрагент | Дата`.
+  одинаковые операции в одном извлечении дедуплицируются
+  (`_dedupe_finance_items` по `entry_type/amount/currency/category/vendor/
+  occurred_at.date()`);
+- маппинг (`services/extraction_mapping.py::_map_task_finance`): есть
+  `title` → задача + `finance_title`; только `items` → запись `finance`
+  («Доход: 3500 RUB» / «Расход: 3500 RUB» / «Финансы: N операций»); ничего
+  не распознано → «Не удалось распознать задачу»;
+- повторный чек: `_find_duplicate_task` в `worker.py` ищет задачу того же
+  пользователя с тем же `file_id` (до скачивания для image/document) или тем
+  же `transcript` (после OCR/извлечения); при дубле задача не создаётся, в
+  чат уходит «Этот чек уже учтён — дубль не создаю.»;
+- ответ в MAX — `finance_title` / «Задача создана: ...» (или оба через `; `);
+- в портале — вкладка «Финансы» с таблицей `Тип | Сумма | Валюта | Категория |
+  Контрагент | Дата` и кнопкой удаления строки
+  (`DELETE /tasks/{task_id}/finance/{item_index}`); во вкладке «Задачи»
+  финансовые операции не показываются.
 
 ### 7. Портал (`templates/tasks_items.html`)
 
@@ -191,10 +209,12 @@ else:  # voice (default) — существующий flow: get_file → STT
 | `services/vision.py` | `VisionProvider`, `GigaChatVisionProvider`, `TesseractProvider`, `StubProvider`, `FallbackProvider`, `VisionUnavailable`, `get_vision_provider` |
 | `services/document.py` | `DocumentProvider`, `PdfTextProvider`, `PdfOcrProvider`, `DocxProvider`, `TxtProvider`, `XlsxProvider`, `StubDocumentProvider`, `FallbackDocumentProvider`, `DocumentUnavailable`, `get_document_provider` |
 | `services/gigachat_auth.py` | Общий OAuth-хелпер GigaChat (`get_access_token`) |
-| `services/extraction_templates.py` | `FinanceItem`, `FinanceExtraction`, `TEMPLATES["finance"]` |
-| `services/extraction_mapping.py` | `_map_finance`, `_pluralize_operations` |
-| `services/llm.py` | `_stub_finance` (детерминированный `FinanceExtraction`) |
-| `templates/tasks_items.html` | Таблица finance items в `<details>` |
+| `services/extraction_templates.py` | `FinanceItem`, `FinanceExtraction`, `TaskFinanceExtraction`, `TEMPLATES["task_finance"]`, дедупликация `_dedupe_finance_items` |
+| `services/extraction_mapping.py` | `_map_finance`, `_map_task_finance`, `_pluralize_operations` |
+| `services/llm.py` | `_stub_finance`, `_stub_task_finance` (детерминированные модели) |
+| `worker.py` | `_find_duplicate_task`, `MSG_DUPLICATE_FILE`, ветка ответа `task_finance` |
+| `tasks_app/services.py` | `delete_finance_item` (удаление операции, пересчёт/удаление записи) |
+| `static/js/portal.js` | Вкладка «Финансы», удаление строки, фильтрация финансов из «Задач» |
 | `config.py` | `vision_provider` (по умолчанию `stub`), `document_provider` (по умолчанию `auto`) |
 | `deploy/Dockerfile` | `tesseract-ocr`, `tesseract-ocr-rus`, `tesseract-ocr-eng`, `libgl1`, `libglib2.0-0` |
 

@@ -21,6 +21,7 @@ from services.extraction_templates import (
     IncidentItem,
     ShiftHandoverExtraction,
     TaskExtraction,
+    TaskFinanceExtraction,
 )
 
 __all__ = [
@@ -113,6 +114,34 @@ def _stub_task() -> TaskExtraction:
     )
 
 
+def _stub_task_finance() -> TaskFinanceExtraction:
+    return TaskFinanceExtraction(
+        title="Позвонить Ивану",
+        description="Позвонить Ивану завтра в 15:00",
+        due_at=datetime.now(UTC),
+        assignee="Иван",
+        items=[
+            FinanceItem(
+                entry_type="expense",
+                amount=3500.0,
+                currency="RUB",
+                category="Материалы",
+                vendor="Леруа",
+                payment_method="card",
+                occurred_at=datetime.now(UTC),
+            ),
+            FinanceItem(
+                entry_type="income",
+                amount=50000.0,
+                currency="RUB",
+                vendor="ООО Ромашка",
+                payment_method="transfer",
+                occurred_at=datetime.now(UTC),
+            ),
+        ],
+    )
+
+
 def _stub_crm_activity() -> CrmActivityExtraction:
     return CrmActivityExtraction(
         company_name="ООО Ромашка",
@@ -185,6 +214,7 @@ def _stub_finance() -> FinanceExtraction:
 
 
 _STUB_TEMPLATE_FACTORIES: dict[str, Any] = {
+    "task_finance": _stub_task_finance,
     "task": _stub_task,
     "crm_activity": _stub_crm_activity,
     "field_report": _stub_field_report,
@@ -255,6 +285,18 @@ def _build_prompt(transcript: str, template: ExtractionTemplate) -> str:
         )
         parts.append(
             f'Если задача не извлекается — верни title="{NOT_RECOGNIZED_TITLE}".'
+        )
+    if template.name == "task_finance":
+        parts.append(
+            "В одном сообщении может быть задача, финансовые операции или "
+            "и то и другое. title/description/due_at/assignee заполни, если "
+            "есть поручение или дело; если задачи нет — title=null. items — "
+            "все доходы, расходы и переводы из текста или чека: entry_type "
+            "(income — приход, expense — расход/перевод со счёта), amount, "
+            "currency, category, vendor, description, occurred_at, "
+            "payment_method (cash, card, transfer, unknown). Одну и ту же "
+            "операцию не дублируй. Если нет ни задачи, ни операций — "
+            f'верни title="{NOT_RECOGNIZED_TITLE}", items=[].'
         )
     parts.append(f"Транскрипт: {transcript}")
     return " ".join(parts)

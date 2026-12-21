@@ -124,3 +124,27 @@ async def delete_task(
         {"id": task_id},
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("/{task_id}/finance/{item_index}", response_model=TaskRead | None)
+async def delete_finance_item(
+    task_id: int,
+    item_index: int,
+    current_user: CurrentUserDep,
+    session: SessionDep,
+) -> Task | None:
+    task = await get_task_or_404(session, current_user.id, task_id)
+    updated = await services.delete_finance_item(session, task, item_index)
+    if updated is None:
+        await ws_manager.publish_local(
+            current_user.id,
+            "task_deleted",
+            {"id": task_id},
+        )
+    else:
+        await ws_manager.publish_local(
+            current_user.id,
+            "task_updated",
+            TaskRead.model_validate(updated).model_dump(mode="json"),
+        )
+    return updated

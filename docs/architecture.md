@@ -124,7 +124,8 @@ MAX, статус в Redis, `ws:events`) не меняется. Подробно
 | Vision | OCR изображений (чеков): GigaChat Vision / Tesseract / Stub / Fallback | `services/vision.py` | [ADR-0017](adr/0017-multi-media-input.md) |
 | DocumentProvider | Парсинг документов: PDF (текст/OCR), DOCX, TXT/CSV, XLSX; fallback по расширению/mime | `services/document.py` | [ADR-0019](adr/0019-document-parsing.md) |
 | LLM | Извлечение по схеме шаблона через GigaChat (`extract(transcript, template)`) | `services/llm.py` | [ADR-0014](adr/0014-gigachat-json-schema.md), [ADR-0016](adr/0016-extraction-templates.md) |
-| Шаблоны извлечения | Реестр 5 Pydantic-схем, выбор в `/settings/template`, маппинг в базовые поля `Task` | `services/extraction_templates.py`, `services/extraction_mapping.py`, `settings_app/router.py` | [ADR-0016](adr/0016-extraction-templates.md), [ADR-0018](adr/0018-finance-extraction.md) |
+| Шаблоны извлечения | Реестр 6 Pydantic-схем (4 пользовательских; `task_finance` объединяет задачи и финансы), выбор в `/settings/template`, маппинг в базовые поля `Task` | `services/extraction_templates.py`, `services/extraction_mapping.py`, `settings_app/router.py` | [ADR-0016](adr/0016-extraction-templates.md), [ADR-0018](adr/0018-finance-extraction.md) |
+| Мотивация и промпты | «Дать пинка»/«Дать совет» (LLM + fallback), пользовательские промпты и лимиты символов (`/settings/prompts`) | `services/motivation.py`, `settings_app/`, `static/js/portal.js` | [guides/how-gigachat-works.md](guides/how-gigachat-works.md) |
 | Retry | Повтор транзиентных ошибок (3 попытки, `2**attempt`) | `services/retry.py` | [guides/how-arq-works.md](guides/how-arq-works.md) |
 | Redis | Очередь ARQ, Pub/Sub `ws:events`, статусы `voice:{mid}` (TTL 1 час) | `redis_db.py`, `services/voice_status.py`, `max_integration/events.py` | [ADR-0004](adr/0004-redis-single-instance.md) |
 | WebSocket | Соединения портала, рассылка событий по `user_id` | `tasks_app/websocket.py`, `max_integration/events.py` | [ADR-0004](adr/0004-redis-single-instance.md), [ADR-0009](adr/0009-websocket-auth-query-param.md) |
@@ -174,9 +175,12 @@ MAX, статус в Redis, `ws:events`) не меняется. Подробно
    вынесены в `VisionProvider` и `DocumentProvider`. См.
    [ADR-0017](adr/0017-multi-media-input.md),
    [ADR-0019](adr/0019-document-parsing.md).
-10. **Шаблон «финансы».** Доходы и расходы — отдельный шаблон
-    `FinanceExtraction(items)` в одной записи `Task` (JSON `extracted_data`),
-    в портале — таблица операций. См.
+10. **Задачи и финансы одним шаблоном.** `TaskFinanceExtraction` объединяет
+    поля задачи и `items` (доходы/расходы/переводы) в одной записи `Task`
+    (JSON `extracted_data`); старые шаблоны `task`/`finance` скрыты из
+    настроек, но поддерживаются для существующих задач. Повторные чеки не
+    дублируются (сверка по `file_id`/`transcript`), операции удаляются
+    построчно, в портале — отдельные вкладки «Задачи» и «Финансы». См.
     [ADR-0018](adr/0018-finance-extraction.md).
 
 ## Что было бы, если...

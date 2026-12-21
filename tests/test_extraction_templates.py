@@ -12,12 +12,14 @@ from services.extraction_templates import (
     FinanceItem,
     ShiftHandoverExtraction,
     TaskExtraction,
+    TaskFinanceExtraction,
     get_template,
     list_templates,
 )
 from services.llm import StubLLMClient
 
 EXPECTED_TEMPLATES = {
+    "task_finance",
     "task",
     "crm_activity",
     "field_report",
@@ -26,6 +28,12 @@ EXPECTED_TEMPLATES = {
 }
 
 MINIMAL_VALID_PAYLOADS = {
+    "task_finance": {
+        "title": None,
+        "description": None,
+        "due_at": None,
+        "assignee": None,
+    },
     "task": {"title": "Задача"},
     "crm_activity": {
         "company_name": "ООО Ромашка",
@@ -41,12 +49,14 @@ MINIMAL_VALID_PAYLOADS = {
 }
 
 
-def test_registry_contains_five_templates():
+def test_registry_contains_expected_templates():
     assert set(TEMPLATES) == EXPECTED_TEMPLATES
-    assert len(TEMPLATES) == 5
+    assert len(TEMPLATES) == 6
 
 
 def test_get_template_returns_expected_models():
+    assert get_template("task_finance").model_class is TaskFinanceExtraction
+    assert get_template("task_finance").title_ru == "Задачи и финансы"
     assert get_template("task").model_class is TaskExtraction
     assert get_template("crm_activity").model_class is CrmActivityExtraction
     assert get_template("field_report").model_class is FieldReportExtraction
@@ -174,7 +184,7 @@ async def test_task_and_user_model_defaults(db_engine):
         user = User(email="tpl@example.com", hashed_password="x")
         session.add(user)
         await session.flush()
-        assert user.extraction_template == "task"
+        assert user.extraction_template == "task_finance"
         task = Task(user_id=user.id, title="Задача")
         session.add(task)
         await session.commit()
@@ -374,7 +384,7 @@ def test_mapping_finance_multiple_items_and_empty_fallback():
     assert "Доход: 50000 RUB" in fields["description"]
 
     five = FinanceExtraction(
-        items=[FinanceItem(entry_type="expense", amount=1.0) for _ in range(5)]
+        items=[FinanceItem(entry_type="expense", amount=float(i + 1)) for i in range(5)]
     )
     assert map_to_task_fields(five, "finance")["title"] == ("Финансы: 5 операций")
 
@@ -392,6 +402,89 @@ async def test_stub_llm_returns_finance_extraction():
     assert isinstance(result, FinanceExtraction)
     assert len(result.items) >= 1
     assert all(isinstance(item, FinanceItem) for item in result.items)
+
+
+def test_finance_extraction_dedupes_identical_items():
+    extraction = FinanceExtraction.model_validate(
+        {
+            "items": [
+                {
+                    "entry_type": "expense",
+                    "amount": 5000,
+                    "currency": "RUB",
+                    "category": "Перевод",
+                    "vendor": "ВТБ",
+                    "description": "Перевод на карту",
+                    "payment_method": "transfer",
+                    "occurred_at": "2026-12-01T10:00:00+00:00",
+                },
+                {
+                    "entry_type": "expense",
+                    "amount": 5000,
+                    "currency": "RUB",
+                    "category": "Перевод",
+                    "vendor": "ВТБ",
+                    "description": "Перевод на карту (дубль)",
+                    "payment_method": "card",
+                    "occurred_at": "2026-12-01T10:05:00+00:00",
+                },
+            ]
+        }
+    )
+    assert len(extraction.items) == 1
+
+
+def test_task_finance_extraction_dedupes_and_allows_both():
+    extraction = TaskFinanceExtraction.model_validate(
+        {
+            "title": "Оплатить материалы",
+            "description": None,
+            "due_at": None,
+            "assignee": None,
+            "items": [
+                {"entry_type": "expense", "amount": 3500},
+                {"entry_type": "expense", "amount": 3500},
+            ],
+        }
+    )
+    assert extraction.title == "Оплатить материалы"
+    assert len(extraction.items) == 1
+
+
+def test_mapping_task_finance_task_and_finance():
+    from services.extraction_mapping import map_to_task_fields
+
+    both = TaskFinanceExtraction(
+        title="Позвонить Ивану",
+        description="Договориться о встрече",
+        due_at=None,
+        assignee=None,
+        items=[FinanceItem(entry_type="expense", amount=3500.0)],
+    )
+    fields = map_to_task_fields(both, "task_finance")
+    assert fields["title"] == "Позвонить Ивану"
+    assert fields["description"] == "Договориться о встрече"
+    assert fields["template_type"] == "task_finance"
+    assert fields["finance_title"] == "Расход: 3500 RUB"
+
+    finance_only = TaskFinanceExtraction(
+        title=None,
+        description=None,
+        due_at=None,
+        assignee=None,
+        items=[FinanceItem(entry_type="income", amount=50000.0)],
+    )
+    finance_fields = map_to_task_fields(finance_only, "task_finance")
+    assert finance_fields["title"] == "Доход: 50000 RUB"
+    assert finance_fields["template_type"] == "finance"
+    assert finance_fields["finance_title"] == "Доход: 50000 RUB"
+
+    empty = TaskFinanceExtraction(
+        title=None, description=None, due_at=None, assignee=None
+    )
+    empty_fields = map_to_task_fields(empty, "task_finance")
+    assert empty_fields["title"] == "Не удалось распознать задачу"
+    assert empty_fields["template_type"] == "task_finance"
 
 
 async def _worker_ctx(db_engine, template_name: str):
@@ -449,16 +542,32 @@ async def _worker_ctx(db_engine, template_name: str):
 
 
 @pytest.mark.parametrize(
-    ("template_name", "expected_title", "reply_part"),
+    ("template_name", "expected_template_type", "expected_title", "reply_part"),
     [
-        ("task", "Позвонить Ивану", "Задача создана"),
         (
+            "task_finance",
+            "task_finance",
+            "Позвонить Ивану",
+            "Задача создана",
+        ),
+        # Раздельные шаблоны объединены: старые значения в БД
+        # обрабатываются как task_finance.
+        ("task", "task_finance", "Позвонить Ивану", "Задача создана"),
+        ("finance", "task_finance", "Позвонить Ивану", "Задача создана"),
+        (
+            "crm_activity",
             "crm_activity",
             "Отправить коммерческое предложение",
             "CRM-активность сохранена",
         ),
-        ("field_report", "Отчёт: expense, incident", "Отчёт сохранён"),
         (
+            "field_report",
+            "field_report",
+            "Отчёт: expense, incident",
+            "Отчёт сохранён",
+        ),
+        (
+            "shift_handover",
             "shift_handover",
             "Смена: completed_with_issues",
             "Передача смены сохранена",
@@ -466,7 +575,11 @@ async def _worker_ctx(db_engine, template_name: str):
     ],
 )
 async def test_process_voice_by_template(
-    db_engine, template_name, expected_title, reply_part
+    db_engine,
+    template_name,
+    expected_template_type,
+    expected_title,
+    reply_part,
 ):
     import worker
     from tasks_app.models import Task
@@ -479,7 +592,7 @@ async def test_process_voice_by_template(
         tasks = (await session.scalars(select(Task))).all()
         assert len(tasks) == 1
         task = tasks[0]
-        assert task.template_type == template_name
+        assert task.template_type == expected_template_type
         assert task.title == expected_title
         assert isinstance(task.extracted_data, dict)
         assert task.extracted_data
@@ -516,7 +629,7 @@ async def test_process_voice_template_switch(db_engine):
     async with factory() as session:
         tasks = (await session.scalars(select(Task).order_by(Task.id))).all()
         assert [t.template_type for t in tasks] == [
-            "task",
+            "task_finance",
             "crm_activity",
         ]
 
@@ -533,6 +646,76 @@ async def test_process_voice_unknown_template_no_task(db_engine):
         assert count == 0
     assert "failed" in ctx["redis"].data["voice:msg-1"]
     assert len(ctx["max_client"].sent) == 1
+
+
+async def test_worker_skips_duplicate_receipt(db_engine):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from test_stt_llm import FakeMaxClient, FakeRedis
+
+    import worker
+    from max_integration.models import VoiceMessage
+    from services.crypto import encrypt
+    from services.document import StubDocumentProvider
+    from services.llm import StubLLMClient
+    from services.stt import StubProvider
+    from services.vision import StubProvider as VisionStubProvider
+    from settings_app.models import MaxBot
+    from tasks_app.models import Task
+    from users_app.models import User
+
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add(User(id=1, email="dup@example.com", hashed_password="x"))
+        await session.flush()
+        session.add_all(
+            [
+                MaxBot(
+                    user_id=1,
+                    bot_token_encrypted=encrypt("bot-token"),
+                    webhook_secret_encrypted=encrypt("hook-secret"),
+                    is_active=True,
+                ),
+                VoiceMessage(
+                    id=1,
+                    user_id=1,
+                    max_message_id="doc-1",
+                    message_type="document",
+                    file_id="same-file",
+                    file_url="https://files/1",
+                    original_filename="receipt.pdf",
+                    chat_id="777",
+                ),
+                VoiceMessage(
+                    id=2,
+                    user_id=1,
+                    max_message_id="doc-2",
+                    message_type="document",
+                    file_id="same-file",
+                    file_url="https://files/1",
+                    original_filename="receipt.pdf",
+                    chat_id="777",
+                ),
+            ]
+        )
+        await session.commit()
+
+    ctx = {
+        "session_factory": factory,
+        "max_client": FakeMaxClient(),
+        "stt_provider": StubProvider(),
+        "vision_provider": VisionStubProvider(),
+        "document_provider": StubDocumentProvider(),
+        "llm_client": StubLLMClient(),
+        "redis": FakeRedis(),
+    }
+    await worker.process_voice(ctx, 1)
+    await worker.process_voice(ctx, 2)
+
+    async with factory() as session:
+        tasks = (await session.scalars(select(Task))).all()
+        assert len(tasks) == 1
+    assert len(ctx["max_client"].sent) == 2
+    assert "дубль" in ctx["max_client"].sent[1][2]
 
 
 async def test_voice_message_defaults_message_type_and_allows_text(db_engine):

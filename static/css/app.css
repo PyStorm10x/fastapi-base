@@ -342,6 +342,15 @@ button {
   color: var(--text);
 }
 
+.btn-icon-danger {
+  color: var(--danger);
+}
+
+.btn-icon-danger:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 .btn-block {
   width: 100%;
 }
@@ -1383,8 +1392,20 @@ select.input {
 
 .hero-actions {
   display: flex;
+  flex-direction: column;
   gap: 0.6rem;
-  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.hero-actions-row {
+  display: flex;
+  gap: 0.6rem;
+}
+
+.hero-actions-row .btn {
+  flex: 1 1 0;
+  justify-content: center;
+  white-space: nowrap;
 }
 
 .hero .btn-secondary {
@@ -1886,6 +1907,18 @@ select.input {
   color: var(--text-muted);
 }
 
+.table .table-actions {
+  width: 52px;
+  text-align: right;
+  padding-left: 0;
+}
+
+.table .table-actions .btn-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
+
 .table-foot {
   display: flex;
   align-items: center;
@@ -1991,6 +2024,41 @@ select.input {
   width: 13px;
   height: 13px;
   stroke-width: 2.8;
+}
+
+.prompts-form {
+  gap: 1rem;
+}
+
+.prompt-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+}
+
+.prompt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.prompt-label {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.prompt-textarea {
+  min-height: 130px;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  font-family: inherit;
 }
 
 .info-list {
@@ -2285,7 +2353,11 @@ select.input {
     gap: 0.45rem;
   }
 
-  .hero-actions .btn {
+  .hero-actions-row {
+    gap: 0.45rem;
+  }
+
+  .hero-actions-row .btn {
     flex: 1 1 calc(50% - 0.25rem);
     padding: 0.6rem 0.7rem;
     font-size: 0.84rem;
@@ -2466,8 +2538,9 @@ select.input {
 }
 
 @media (max-width: 400px) {
-  .hero-actions .btn {
-    flex: 1 1 100%;
+  .hero-actions-row .btn {
+    padding: 0.5rem 0.45rem;
+    font-size: 0.78rem;
   }
 
   .nav-item {
