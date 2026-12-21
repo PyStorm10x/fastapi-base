@@ -358,6 +358,30 @@ async def test_max_client_uses_authorization_header():
         assert "access_token" not in request.url.params
 
 
+async def test_max_client_send_message_uses_chat_id_and_falls_back_to_user_id():
+    """Диалог отправляется по chat_id; при 404 — fallback на user_id."""
+    captured: list[httpx.Request] = []
+    fail_chat_id = {"value": True}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        if request.url.params.get("chat_id") and fail_chat_id["value"]:
+            return httpx.Response(404, json={"code": "not.found"})
+        return httpx.Response(200, json={"message": {}})
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as http:
+        client = MaxClient(http, base_url="https://platform-api2.max.ru")
+        await client.send_message("secret-token", "688256407", "hi")
+        fail_chat_id["value"] = False
+        await client.send_message("secret-token", "688256407", "hi")
+
+    first, second, third = captured
+    assert dict(first.url.params) == {"chat_id": "688256407"}
+    assert dict(second.url.params) == {"user_id": "688256407"}
+    assert dict(third.url.params) == {"chat_id": "688256407"}
+
+
 async def test_max_client_set_webhook_payload():
     captured: list[httpx.Request] = []
 

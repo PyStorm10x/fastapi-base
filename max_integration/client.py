@@ -167,15 +167,12 @@ class MaxClient:
         text: str,
         buttons: list[list[dict]] | None = None,
     ) -> dict:
-        # MAX различает личный диалог (user_id) и чат (chat_id).
-        # Положительный числовой id — личный диалог; всё остальное
-        # (в т.ч. отрицательный id группового чата) — чат.
-        # Previously нечисловые id уходили вообще без адресата,
-        # и ответ в групповой чат молча не доходил.
-        if str(chat_id).isdigit() and int(chat_id) > 0:
-            params = {"user_id": chat_id}
-        else:
-            params = {"chat_id": chat_id}
+        # В актуальном MAX id личного диалога (chat_id) не равен id
+        # пользователя (user_id): например, chat_id=688256407, а
+        # user_id=23763276. Поэтому отправляем именно по chat_id.
+        # Fallback на user_id — для старых записей, где recipient.chat_id
+        # отсутствовал и в chat_id был сохранён sender.user_id.
+        headers = self._auth_headers(bot_token)
         body: dict = {"text": text}
         if buttons:
             body["attachments"] = [
@@ -184,13 +181,24 @@ class MaxClient:
                     "payload": {"buttons": buttons},
                 }
             ]
-        response = await self._request(
-            "POST",
-            "/messages",
-            headers=self._auth_headers(bot_token),
-            params=params,
-            json=body,
-        )
+        try:
+            response = await self._request(
+                "POST",
+                "/messages",
+                headers=headers,
+                params={"chat_id": chat_id},
+                json=body,
+            )
+        except MaxAPIError as exc:
+            if exc.status_code != 404:
+                raise
+            response = await self._request(
+                "POST",
+                "/messages",
+                headers=headers,
+                params={"user_id": chat_id},
+                json=body,
+            )
         return response.json()
 
     async def get_file(
