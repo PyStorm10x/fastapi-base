@@ -200,6 +200,7 @@ async def _add_voice(
     *,
     text_content: str | None = None,
     file_id: str | None = None,
+    file_url: str | None = None,
     original_filename: str | None = None,
 ) -> None:
     async with factory() as session:
@@ -211,6 +212,7 @@ async def _add_voice(
                 message_type=message_type,
                 text_content=text_content,
                 file_id=file_id,
+                file_url=file_url,
                 original_filename=original_filename,
                 chat_id="777",
             )
@@ -577,6 +579,28 @@ async def test_voice_regression(factory):
     assert len(tasks) == 1
     assert stt.calls == 1
     assert "Задача создана" in ctx["max_client"].sent[0][2]
+
+
+async def test_voice_downloads_by_file_url(factory):
+    await _add_voice(
+        factory,
+        1,
+        "voice",
+        file_id="tok-1",
+        file_url="https://cdn.max.ru/f/1",
+    )
+    max_client = FakeMaxClient({"https://cdn.max.ru/f/1": b"audio"})
+    ctx = _ctx(
+        factory,
+        max_client=max_client,
+        stt=CountingSTT("транскрипт"),
+        llm=FakeLLM(_task_extraction()),
+    )
+
+    await worker.process_voice(ctx, 1)
+
+    assert max_client.file_calls == [("bot-token", "https://cdn.max.ru/f/1")]
+    assert len(await _tasks(factory)) == 1
 
 
 async def test_idempotency_text_image_document(factory):

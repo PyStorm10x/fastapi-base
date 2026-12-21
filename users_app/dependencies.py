@@ -25,6 +25,10 @@ async def get_current_user(
     payload = decode_token(token)
     if payload is None:
         raise _credentials_exception
+    # Ссылка-вход из бота (purpose=portal_link) не должна работать как
+    # access_token для API: её меняет на обычный токен только /portal/enter.
+    if payload.get("purpose") is not None:
+        raise _credentials_exception
     subject = payload.get("sub")
     if subject is None:
         raise _credentials_exception

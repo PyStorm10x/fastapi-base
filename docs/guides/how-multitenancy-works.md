@@ -2,12 +2,22 @@
 
 ## TL;DR
 
-Модель: «один пользователь портала = один MAX-бот» (`max_bots.user_id`
-UNIQUE). `user_id` берётся из JWT в REST-запросах (`get_current_user`) и из
-сегмента URL в webhook (`/webhooks/max/{user_id}`). Все запросы к задачам и
-настройкам фильтруются по `user_id` в репозиториях; чужая задача
-возвращает `404`. WebSocket-соединения и события из Redis тоже привязаны к
-`user_id`. Изоляция проверяется тестами.
+Есть два режима:
+
+- **Общий MAX-бот** (`MAX_BOT_TOKEN`): один бот на всё приложение. Аккаунт
+  портала привязан к MAX `user_id` (`users.max_user_id`, UNIQUE): один
+  MAX-пользователь = один аккаунт. Webhook — `POST /webhooks/max`; для
+  сообщения пользователя `user_id` портала находится по
+  `sender.user_id` / `callback.user.user_id`, дальше все запросы к задачам
+  фильтруются по этому `user_id`.
+- **Свой бот у пользователя**: «один пользователь портала = один MAX-бот»
+  (`max_bots.user_id` UNIQUE), `user_id` берётся из JWT в REST-запросах
+  (`get_current_user`) и из сегмента URL в webhook
+  (`/webhooks/max/{user_id}`).
+
+Все запросы к задачам и настройкам фильтруются по `user_id` в
+репозиториях; чужая задача возвращает `404`. WebSocket-соединения и события
+из Redis тоже привязаны к `user_id`. Изоляция проверяется тестами.
 
 ## Проблема
 
@@ -22,7 +32,10 @@ UNIQUE). `user_id` берётся из JWT в REST-запросах (`get_curren
 
 ### Шаг 1: модель данных
 
-- `users` — `id`, `email` (UNIQUE), `hashed_password` (`users_app/models.py`).
+- `users` — `id`, `email` (UNIQUE; для аккаунтов из общего бота здесь
+  хранится логин `max<user_id>`), `hashed_password`, `max_user_id` (UNIQUE,
+  NULL для аккаунтов, созданных через `/register`), `max_chat_id`
+  (`users_app/models.py`).
 - `max_bots` — `user_id` с `unique=True` и FK на `users.id`
   (`settings_app/models.py:13–15`). Один пользователь — максимум одна строка.
 - `voice_messages` — `user_id` FK + index (`max_integration/models.py:13–15`).

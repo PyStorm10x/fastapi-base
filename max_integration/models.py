@@ -40,6 +40,8 @@ class VoiceMessage(Base):
     text_content: Mapped[str | None] = mapped_column(Text, nullable=True)
     original_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     file_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Подписанная ссылка на медиа из payload.url (MAX отдаёт файл по ней).
+    file_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     chat_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     transcript: Mapped[str | None] = mapped_column(Text, nullable=True)
     stt_provider: Mapped[str | None] = mapped_column(String(64), nullable=True)

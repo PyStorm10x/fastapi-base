@@ -1,0 +1,457 @@
+"""Общий MAX-бот портала: регистрация, вход и удаление аккаунта в чате.
+
+Один бот на всё приложение (MAX_BOT_TOKEN / MAX_WEBHOOK_SECRET). Аккаунт
+портала привязан к MAX user_id (один MAX-пользователь = один аккаунт):
+пользователь пишет /start — бот создаёт аккаунт, присылает логин, пароль
+и кнопку-ссылку, которая сразу входит в аккаунт на портале. В меню бота
+(PATCH /me/commands) есть /portal, /account, /reset_password, /delete.
+"""
+
+import hmac
+import logging
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from auth import create_portal_link_token
+from config import settings
+from database import get_async_session
+from max_integration import accounts
+from max_integration.client import (
+    GLOBAL_WEBHOOK_UPDATE_TYPES,
+    MaxAPIError,
+    MaxClient,
+    get_max_client,
+)
+from max_integration.webhook import handle_message_created
+from users_app import repository
+from users_app.models import User
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/webhooks", tags=["webhooks"])
+
+# Меню команд бота (PATCH /me/commands). Лимит MAX — 32 команды,
+# name 1..64, description 1..128.
+BOT_COMMANDS = [
+    {"name": "start", "description": "Создать аккаунт и открыть портал"},
+    {"name": "portal", "description": "Перейти на портал"},
+    {"name": "account", "description": "Мой логин и вход"},
+    {"name": "reset_password", "description": "Сбросить пароль"},
+    {"name": "delete", "description": "Удалить аккаунт"},
+    {"name": "help", "description": "Что умеет бот"},
+]
+
+HELP_TEXT = (
+    "Что я умею:\n"
+    "• Пришлите голосовое, текст, фото или документ — я создам задачу "
+    "на портале.\n"
+    "• /portal — открыть портал (вход по ссылке, без пароля).\n"
+    "• /account — логин и ссылка для входа.\n"
+    "• /reset_password — новый пароль.\n"
+    "• /delete — удалить аккаунт и все данные."
+)
+
+NEED_START_TEXT = "Сначала напишите /start — я создам аккаунт портала."
+DELETE_CONFIRM_TEXT = (
+    "Удалить аккаунт и все задачи? Это необратимо.\nНажмите «Да, удалить» или «Отмена»."
+)
+DELETE_DONE_TEXT = "Аккаунт и все данные удалены. Напишите /start, чтобы создать новый."
+DELETE_CANCEL_TEXT = "Отмена. Аккаунт сохранён."
+
+
+def build_portal_link(user_id: int) -> str:
+    """Ссылка-вход на портал (JWT с purpose=portal_link)."""
+    token = create_portal_link_token(user_id, settings.portal_link_expire_minutes)
+    base = settings.max_webhook_base_url.rstrip("/")
+    return f"{base}/portal/enter?token={token}"
+
+
+def _portal_buttons(portal_url: str) -> list[list[dict]]:
+    return [[{"type": "link", "text": "Открыть портал", "url": portal_url}]]
+
+
+def _delete_confirm_buttons() -> list[list[dict]]:
+    return [
+        [{"type": "callback", "text": "Да, удалить", "payload": "delete_confirm"}],
+        [{"type": "callback", "text": "Отмена", "payload": "delete_cancel"}],
+    ]
+
+
+def _welcome_new(login: str, password: str) -> str:
+    return (
+        "Аккаунт создан!\n\n"
+        f"Логин: {login}\n"
+        f"Пароль: {password}\n\n"
+        "Кнопка «Открыть портал» сразу войдёт в ваш аккаунт. "
+        "Логин и пароль пригодятся для входа с другого устройства."
+    )
+
+
+def _welcome_existing(login: str) -> str:
+    return (
+        "Вы уже зарегистрированы.\n"
+        f"Логин: {login}\n\n"
+        "Пришлите голосовое, текст, фото или документ — я создам задачу. "
+        "Кнопка ниже откроет портал."
+    )
+
+
+def _account_text(login: str) -> str:
+    days = max(settings.portal_link_expire_minutes // 1440, 1)
+    return (
+        f"Логин: {login}\n"
+        f"Кнопка ниже — вход на портал без пароля (ссылка действует {days} дн.).\n"
+        "Пароль в чате повторно не показывается; если забыли — "
+        "/reset_password."
+    )
+
+
+def _reset_password_text(password: str) -> str:
+    return (
+        f"Новый пароль: {password}\nЛогин прежний. Старый пароль больше не действует."
+    )
+
+
+def _chat_id_str(value: object) -> str | None:
+    if value is None:
+        return None
+    return str(value)
+
+
+def _parse_command(text: str | None) -> str | None:
+    if not text:
+        return None
+    stripped = text.strip()
+    if not stripped.startswith("/"):
+        return None
+    command = stripped.split(maxsplit=1)[0].lower()
+    # В MAX команда может прийти как /start@botname.
+    return command.split("@", 1)[0]
+
+
+async def verify_global_secret(
+    x_max_bot_api_secret: Annotated[
+        str | None,
+        Header(alias="X-Max-Bot-Api-Secret"),
+    ] = None,
+) -> None:
+    if not settings.max_bot_token or not settings.max_webhook_secret:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Global MAX bot is not configured",
+        )
+    if not x_max_bot_api_secret:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Missing webhook secret",
+        )
+    try:
+        valid = hmac.compare_digest(
+            x_max_bot_api_secret.encode("utf-8"),
+            settings.max_webhook_secret.encode("utf-8"),
+        )
+    except UnicodeError:
+        valid = False
+    if not valid:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid webhook secret",
+        )
+
+
+async def _send(
+    max_client: MaxClient,
+    chat_id: str | None,
+    text: str,
+    buttons: list[list[dict]] | None = None,
+) -> None:
+    if chat_id is None:
+        return
+    try:
+        await max_client.send_message(
+            settings.max_bot_token,
+            chat_id,
+            text,
+            buttons=buttons,
+        )
+    except MaxAPIError as exc:
+        # Не роняем webhook: иначе MAX будет ретраить и дублировать
+        # события. Ошибка видна в логах, пользователь может повторить
+        # команду.
+        logger.warning("bot stage=send_error error=%s", type(exc).__name__)
+
+
+async def _answer_callback(
+    max_client: MaxClient,
+    callback_id: str | None,
+    notification: str | None = None,
+) -> None:
+    if not callback_id:
+        return
+    try:
+        await max_client.answer_callback(
+            settings.max_bot_token, callback_id, notification
+        )
+    except MaxAPIError as exc:
+        logger.warning("bot stage=answer_callback_error error=%s", type(exc).__name__)
+
+
+async def _send_start(
+    session: AsyncSession,
+    max_client: MaxClient,
+    max_user_id: str,
+    chat_id: str | None,
+) -> None:
+    user, password = await accounts.ensure_account(session, max_user_id, chat_id)
+    link = build_portal_link(user.id)
+    text = (
+        _welcome_new(user.email, password)
+        if password is not None
+        else _welcome_existing(user.email)
+    )
+    await _send(max_client, chat_id, text, buttons=_portal_buttons(link))
+
+
+async def _send_portal(
+    max_client: MaxClient,
+    user: User,
+    chat_id: str | None,
+) -> None:
+    link = build_portal_link(user.id)
+    await _send(
+        max_client,
+        chat_id,
+        "Открыть портал:",
+        buttons=_portal_buttons(link),
+    )
+
+
+async def _handle_command(
+    session: AsyncSession,
+    max_client: MaxClient,
+    command: str,
+    max_user_id: str,
+    chat_id: str | None,
+) -> None:
+    if command == "/start":
+        await _send_start(session, max_client, max_user_id, chat_id)
+        return
+
+    if command == "/help":
+        await _send(max_client, chat_id, HELP_TEXT)
+        return
+
+    user = await repository.get_by_max_user_id(session, max_user_id)
+    if user is None:
+        await _send(max_client, chat_id, NEED_START_TEXT)
+        return
+    await accounts.touch_chat_id(session, user, chat_id)
+
+    if command == "/portal":
+        await _send_portal(max_client, user, chat_id)
+    elif command == "/account":
+        link = build_portal_link(user.id)
+        await _send(
+            max_client,
+            chat_id,
+            _account_text(user.email),
+            buttons=_portal_buttons(link),
+        )
+    elif command == "/reset_password":
+        password = await accounts.reset_password(session, user)
+        link = build_portal_link(user.id)
+        await _send(
+            max_client,
+            chat_id,
+            _reset_password_text(password),
+            buttons=_portal_buttons(link),
+        )
+    elif command == "/delete":
+        await _send(
+            max_client,
+            chat_id,
+            DELETE_CONFIRM_TEXT,
+            buttons=_delete_confirm_buttons(),
+        )
+    elif command == "/delete_confirm":
+        await accounts.delete_account(session, user)
+        await _send(max_client, chat_id, DELETE_DONE_TEXT)
+    else:
+        await _send(
+            max_client,
+            chat_id,
+            "Неизвестная команда. Напишите /help.",
+        )
+
+
+async def _handle_message(
+    request: Request,
+    session: AsyncSession,
+    max_client: MaxClient,
+    payload: dict,
+) -> None:
+    message = payload.get("message") or {}
+    recipient = message.get("recipient") or {}
+    chat_type = recipient.get("chat_type")
+    if chat_type is not None and chat_type != "dialog":
+        logger.info("bot stage=ignored reason=chat_type chat_type=%s", chat_type)
+        return
+
+    sender = message.get("sender") or {}
+    if sender.get("is_bot"):
+        return
+    raw_user_id = sender.get("user_id")
+    if raw_user_id is None:
+        return
+    max_user_id = str(raw_user_id)
+    chat_id = _chat_id_str(recipient.get("chat_id") or raw_user_id)
+
+    body = message.get("body") or {}
+    command = _parse_command(body.get("text"))
+    if command is not None:
+        await _handle_command(session, max_client, command, max_user_id, chat_id)
+        return
+
+    user = await repository.get_by_max_user_id(session, max_user_id)
+    if user is None:
+        await _send(max_client, chat_id, NEED_START_TEXT)
+        return
+    await accounts.touch_chat_id(session, user, chat_id)
+    await handle_message_created(request, session, user.id, payload)
+
+
+async def _handle_callback(
+    session: AsyncSession,
+    max_client: MaxClient,
+    payload: dict,
+) -> None:
+    callback = payload.get("callback") or {}
+    callback_id = callback.get("callback_id")
+    callback_payload = str(callback.get("payload") or "")
+    callback_user = callback.get("user") or {}
+    raw_user_id = callback_user.get("user_id")
+    if raw_user_id is None:
+        await _answer_callback(max_client, callback_id)
+        return
+
+    message = payload.get("message") or {}
+    recipient = message.get("recipient") or {}
+    chat_id = _chat_id_str(recipient.get("chat_id") or raw_user_id)
+    max_user_id = str(raw_user_id)
+
+    await _answer_callback(max_client, callback_id, "Готово")
+
+    user = await repository.get_by_max_user_id(session, max_user_id)
+    if user is None:
+        await _send(max_client, chat_id, NEED_START_TEXT)
+        return
+    await accounts.touch_chat_id(session, user, chat_id)
+
+    if callback_payload == "delete":
+        await _send(
+            max_client,
+            chat_id,
+            DELETE_CONFIRM_TEXT,
+            buttons=_delete_confirm_buttons(),
+        )
+    elif callback_payload == "delete_confirm":
+        await accounts.delete_account(session, user)
+        await _send(max_client, chat_id, DELETE_DONE_TEXT)
+    elif callback_payload == "delete_cancel":
+        await _send(max_client, chat_id, DELETE_CANCEL_TEXT)
+    elif callback_payload == "account":
+        link = build_portal_link(user.id)
+        await _send(
+            max_client,
+            chat_id,
+            _account_text(user.email),
+            buttons=_portal_buttons(link),
+        )
+    elif callback_payload == "portal":
+        await _send_portal(max_client, user, chat_id)
+    elif callback_payload == "reset_password":
+        password = await accounts.reset_password(session, user)
+        link = build_portal_link(user.id)
+        await _send(
+            max_client,
+            chat_id,
+            _reset_password_text(password),
+            buttons=_portal_buttons(link),
+        )
+    else:
+        await _send(max_client, chat_id, HELP_TEXT)
+
+
+@router.post("/max")
+async def global_max_webhook(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+    max_client: Annotated[MaxClient, Depends(get_max_client)],
+    _: Annotated[None, Depends(verify_global_secret)],
+) -> dict[str, bool]:
+    try:
+        payload = await request.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON"
+        ) from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid JSON"
+        )
+
+    update_type = payload.get("update_type")
+    logger.info("bot stage=received update_type=%s", update_type)
+
+    if update_type == "bot_started":
+        user = payload.get("user") or {}
+        raw_user_id = user.get("user_id")
+        if raw_user_id is None:
+            return {"ok": True}
+        chat_id = _chat_id_str(payload.get("chat_id") or raw_user_id)
+        await _send_start(session, max_client, str(raw_user_id), chat_id)
+        return {"ok": True}
+
+    if update_type == "message_callback":
+        await _handle_callback(session, max_client, payload)
+        return {"ok": True}
+
+    if update_type == "message_created":
+        await _handle_message(request, session, max_client, payload)
+        return {"ok": True}
+
+    logger.info("bot stage=ignored reason=update_type update_type=%s", update_type)
+    return {"ok": True}
+
+
+async def setup_global_bot(max_client: MaxClient) -> None:
+    """Регистрирует webhook и меню команд при старте приложения."""
+    if not settings.max_bot_token:
+        logger.info("MAX_BOT_TOKEN не задан: общий бот выключен")
+        return
+    if settings.max_webhook_secret:
+        base = settings.max_webhook_base_url.rstrip("/")
+        if "your-domain.example" in base:
+            logger.warning(
+                "MAX_WEBHOOK_BASE_URL не настроен: webhook общего бота "
+                "не зарегистрирован"
+            )
+        else:
+            try:
+                await max_client.set_webhook(
+                    settings.max_bot_token,
+                    f"{base}/webhooks/max",
+                    settings.max_webhook_secret,
+                    update_types=GLOBAL_WEBHOOK_UPDATE_TYPES,
+                )
+            except MaxAPIError as exc:
+                logger.warning(
+                    "Не удалось зарегистрировать webhook общего бота: %s",
+                    type(exc).__name__,
+                )
+    try:
+        await max_client.set_commands(settings.max_bot_token, BOT_COMMANDS)
+    except MaxAPIError as exc:
+        logger.warning("Не удалось установить меню команд бота: %s", type(exc).__name__)

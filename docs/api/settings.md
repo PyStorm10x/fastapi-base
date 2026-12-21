@@ -2,11 +2,17 @@
 
 ## TL;DR
 
-Модуль `settings_app` хранит настройки MAX-бота пользователя: `bot_token` и
-`webhook_secret` (в БД — зашифрованы Fernet). `GET /settings/max` возвращает
-только метаданные (`max_bot_id`, `is_active`, `has_token`), `PUT /settings/max`
-валидирует токен через MAX (`getMe`), регистрирует webhook у MAX и сохраняет
-настройки. Один пользователь — один бот (`max_bots.user_id` UNIQUE).
+Модуль `settings_app` хранит настройки MAX-бота пользователя (режим «свой бот
+у пользователя»): `bot_token` и `webhook_secret` (в БД — зашифрованы
+Fernet). `GET /settings/max` возвращает только метаданные (`max_bot_id`,
+`is_active`, `has_token`), `PUT /settings/max` валидирует токен через MAX
+(`getMe`), регистрирует webhook у MAX и сохраняет настройки. Один
+пользователь — один бот (`max_bots.user_id` UNIQUE).
+
+Общий MAX-бот портала (`MAX_BOT_TOKEN` / `MAX_WEBHOOK_SECRET` в `.env`)
+через этот API не настраивается: он регистрируется при старте приложения
+(`setup_global_bot`), а аккаунты создаются в чате (`/start`). См.
+[webhooks.md](webhooks.md) и [guides/how-max-bot-works.md](../guides/how-max-bot-works.md).
 
 ## Аутентификация
 
@@ -65,17 +71,23 @@ curl http://localhost:8000/settings/max \
 
 **Аутентификация:** Bearer JWT
 **Описание:** Сохранить настройки бота. Порядок действий в
-`settings_app/services.py::save_bot_settings` (строки 16–54):
+`settings_app/services.py::save_bot_settings`:
 
-1. `max_client.get_me(bot_token)` — валидация токена у MAX;
+1. `max_client.get_me(bot_token)` — `GET {MAX_API_BASE_URL}/me` с заголовком
+   `Authorization: <bot_token>`; из ответа берётся `user_id` → `max_bot_id`;
 2. `max_client.set_webhook(bot_token, f"{MAX_WEBHOOK_BASE_URL}/webhooks/max/{user_id}", webhook_secret)`
-   — регистрация webhook у MAX;
+   — `POST {MAX_API_BASE_URL}/subscriptions` с `url`, `secret` и
+   `update_types=["message_created"]`;
 3. только после успеха — сохранение в `max_bots` (`bot_token_encrypted`,
    `webhook_secret_encrypted` через Fernet, `max_bot_id`, `is_active=True`).
 
 Повторный `PUT` обновляет существующую запись, а не создаёт вторую.
 
-**Тело запроса** (`MaxBotSettingsWrite`, `settings_app/schemas.py:12–14`):
+Токен берётся на `https://business.max.ru/self` → «Чат-боты» → «⋮» →
+«Настройки» (или в «MAX для бизнеса» → «Получить токен»). В `.env` токен и
+секрет не хранятся — только в БД зашифрованными.
+
+**Тело запроса** (`MaxBotSettingsWrite`, `settings_app/schemas.py`):
 
 ```json
 {
@@ -84,7 +96,8 @@ curl http://localhost:8000/settings/max \
 }
 ```
 
-Оба поля обязательны, минимум 1 символ.
+`bot_token` — непустая строка; `webhook_secret` — 5–256 символов
+`[A-Za-z0-9_-]` (ограничение MAX API). Пробелы по краям обрезаются.
 
 **Ответ 200** (`MaxBotSettingsSaved`):
 
@@ -100,9 +113,9 @@ curl http://localhost:8000/settings/max \
 |---|---|---|
 | 400 | MAX отклонил `bot_token` (`MaxAuthError`, 401/403 от MAX) | `{"detail": "Bot token rejected by MAX"}` |
 | 401 | Нет/битый JWT | `{"detail": "Could not validate credentials"}` |
-| 422 | Пустые/отсутствующие поля | `{"detail": [...]}` |
-| 502 | Прочая ошибка MAX API (`MaxAPIError`, 4xx от MAX) | `{"detail": "MAX API error"}` |
-| 503 | MAX API недоступен: сеть/таймаут/5xx (`MaxAPIUnavailable`) | `{"detail": "MAX API is unavailable"}` |
+| 422 | Пустые/отсутствующие поля или `webhook_secret` не 5–256 символов `[A-Za-z0-9_-]` | `{"detail": [...]}` |
+| 502 | Прочая ошибка MAX API (`MaxAPIError`: 4xx или `200 {"success": false}`) | `{"detail": "MAX API error"}` |
+| 503 | MAX API недоступен: сеть/таймаут/5xx или TLS (`MaxAPIUnavailable`) | `{"detail": "MAX API is unavailable"}` |
 
 Если валидация токена или `set_webhook` упали — запись в БД не создаётся и
 не изменяется.

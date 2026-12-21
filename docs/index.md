@@ -58,10 +58,10 @@
 | Документ | О чём |
 |---|---|
 | [api/README.md](api/README.md) | Обзор API, аутентификация, формат ошибок |
-| [api/auth.md](api/auth.md) | `/auth/register`, `/auth/login`, `/auth/me` |
+| [api/auth.md](api/auth.md) | `/auth/register`, `/auth/login`, `/auth/portal-link`, `/auth/me` |
 | [api/tasks.md](api/tasks.md) | `/tasks` CRUD |
 | [api/settings.md](api/settings.md) | `/settings/max`, `/settings/template` GET/PUT |
-| [api/webhooks.md](api/webhooks.md) | `/webhooks/max/{user_id}` |
+| [api/webhooks.md](api/webhooks.md) | `/webhooks/max` (общий бот), `/webhooks/max/{user_id}` |
 | [api/websocket.md](api/websocket.md) | `/ws/tasks?token=<jwt>` |
 
 ### Я хочу контрибьютить
@@ -77,7 +77,7 @@
 ```mermaid
 flowchart LR
     U["Пользователь MAX"] -->|голосовое| MAX["MAX Messenger"]
-    MAX -->|"webhook POST /webhooks/max/{user_id}"| API["FastAPI<br/>main.py"]
+    MAX -->|"webhook /webhooks/max или /webhooks/max/{user_id}"| API["FastAPI<br/>main.py"]
     API -->|"INSERT voice_messages"| DB[("PostgreSQL")]
     API -->|"enqueue process_voice"| R["Redis<br/>очередь ARQ + Pub/Sub"]
     R --> W["ARQ worker<br/>worker.py"]

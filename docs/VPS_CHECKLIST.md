@@ -37,7 +37,12 @@ MAX-бота → голосовое → задача → идемпотентн�
   - [ ] `GIGACHAT_CREDENTIALS`, `GIGACHAT_SCOPE`.
   - [ ] `STT_PROVIDER` (`gigaam` / `salutespeech` / `stub`), `SALUTE_API_KEY`
         (опционально).
+  - [ ] `MAX_API_BASE_URL=https://platform-api2.max.ru`.
   - [ ] `MAX_WEBHOOK_BASE_URL=https://<DOMAIN>`.
+  - [ ] `MAX_CA_BUNDLE=certs/russian_trusted_root_ca.pem`.
+  - [ ] `MAX_BOT_TOKEN` (токен общего бота) и `MAX_WEBHOOK_SECRET`
+        (5–256 символов `[A-Za-z0-9_-]`) — для общего бота; оставьте пустыми,
+        если нужен только режим `PUT /settings/max` (см. раздел 6).
   - [ ] `POSTGRES_USER`, `POSTGRES_PASSWORD` (надёжный), `POSTGRES_DB`.
 - [ ] `chmod 600 deploy/.env`.
 - [ ] `.env` не в git: `git check-ignore -v deploy/.env` показывает `.env`.
@@ -74,7 +79,28 @@ MAX-бота → голосовое → задача → идемпотентн�
 
 ## 6. Настройка MAX-бота
 
-- [ ] `PUT /settings/max` с `bot_token` и `webhook_secret` → `{"ok": true}`.
+### Общий бот (рекомендуется)
+
+- [ ] `MAX_BOT_TOKEN` и `MAX_WEBHOOK_SECRET` заданы в `deploy/.env`,
+      `MAX_WEBHOOK_BASE_URL=https://<DOMAIN>`.
+- [ ] В логах api при старте нет `Не удалось зарегистрировать webhook` /
+      `Не удалось установить меню команд`.
+- [ ] В MAX бот открывается, в меню есть `/start`, `/portal`, `/account`,
+      `/reset_password`, `/delete`, `/help`.
+- [ ] `/start` создаёт аккаунт, присылает логин, пароль и кнопку «Открыть
+      портал»; кнопка открывает `/portal/enter` и сразу пускает в
+      `/portal/tasks`.
+- [ ] `/delete` → «Да, удалить» удаляет аккаунт; повторный `/start` создаёт
+      новый.
+
+### Свой бот у пользователя (альтернатива)
+
+- [ ] Токен получен на `https://business.max.ru/self` → «Чат-боты» →
+      «⋮» → «Настройки» (нужен верифицированный профиль резидента РФ).
+      Проверка: `curl -H "Authorization: <токен>" https://platform-api2.max.ru/me`
+      возвращает JSON с `user_id` бота.
+- [ ] `PUT /settings/max` с `bot_token` и `webhook_secret` (5–256 символов
+      `[A-Za-z0-9_-]`) → `{"ok": true}`.
 - [ ] `GET /settings/max` → `"is_active": true`, `"has_token": true`;
       токен и секрет в ответе не видны.
 - [ ] В MAX у бота зарегистрирован webhook

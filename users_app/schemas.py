@@ -35,6 +35,10 @@ class UserRead(BaseModel):
     created_at: datetime
 
 
+class PortalLinkRequest(BaseModel):
+    token: str = Field(min_length=1)
+
+
 class Token(BaseModel):
     access_token: str
     token_type: str = "bearer"

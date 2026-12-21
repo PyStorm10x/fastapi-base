@@ -1,4 +1,4 @@
-<h1 align="center">Голос → задача</h1>
+<h1 align="center">Слово в дело</h1>
 
 <p align="center">
   Голос, текст, фото и документы в MAX → структурированные задачи и финансы
@@ -121,8 +121,25 @@ uvicorn main:app --reload                           # в отдельном те
 curl http://localhost:8000/health                   # → {"status":"ok"}
 ```
 
-После старта: `/register` → `/login` → `/portal/tasks` → в настройках указать
-`bot_token` и `webhook_secret` MAX-бота → отправить боту сообщение.
+После старта:
+
+- **Общий MAX-бот (рекомендуется, в т.ч. для портфолио).** Укажите в `.env`
+  `MAX_BOT_TOKEN` и `MAX_WEBHOOK_SECRET` (и публичный `MAX_WEBHOOK_BASE_URL`).
+  При старте приложение само регистрирует webhook `POST /subscriptions` на
+  `/webhooks/max` и меню команд `PATCH /me/commands`. Пользователь пишет боту
+  `/start` — создаётся аккаунт портала, привязанный к его MAX `user_id`; бот
+  присылает логин, пароль и кнопку «Открыть портал» (вход по ссылке
+  `/portal/enter?token=...`). Удаление — командой `/delete` в чате. См.
+  [docs/user-guide.md](docs/user-guide.md#регистрация-и-вход-через-max-бота).
+- **Свой бот у пользователя.** Регистрация на `/register` → `/login` →
+  `/portal/tasks` → сохранить токен и webhook-секрет MAX-бота через
+  `PUT /settings/max` (отдельной страницы настроек в портале пока нет; пример
+  curl — в
+  [docs/user-guide.md](docs/user-guide.md#подключение-max-бота)) → отправить
+  боту сообщение. Токен берётся на
+  [business.max.ru](https://business.max.ru/self) в разделе «Чат-боты» →
+  «Настройки»; в этом режиме он **не задаётся** в `.env` — каждый
+  пользователь хранит свой токен зашифрованным в БД.
 
 > В dev без запущенного Redis старт приложения занимает ~10–11 секунд
 > (ретраи подключения ARQ pool), после чего webhook возвращает 503, пока
@@ -153,7 +170,12 @@ Docker Hub → SSH-деплой → Telegram-уведомление. Подро�
 | `STT_PROVIDER` | `stub` / `gigaam` / `salutespeech` | `stub` |
 | `VISION_PROVIDER` | `stub` / `tesseract` / `gigachat` / `auto` | `stub` |
 | `DOCUMENT_PROVIDER` | `auto` / `pdf` / `docx` / `txt` / `xlsx` / `stub` | `auto` |
+| `MAX_API_BASE_URL` | Базовый URL MAX Bot API | `https://platform-api2.max.ru` |
 | `MAX_WEBHOOK_BASE_URL` | Публичный HTTPS-адрес для webhook MAX | `https://your-domain.example` |
+| `MAX_CA_BUNDLE` | Корень НУЦ Минцифры для TLS `platform-api2.max.ru` | `certs/russian_trusted_root_ca.pem` |
+| `MAX_BOT_TOKEN` | Токен общего MAX-бота (пусто — общий бот выключен) | токен из business.max.ru |
+| `MAX_WEBHOOK_SECRET` | Секрет webhook общего бота, 5–256 `[A-Za-z0-9_-]` | `my-secret_123` |
+| `PORTAL_LINK_EXPIRE_MINUTES` | Срок жизни ссылки-входа из бота на портал | `10080` (7 дней) |
 
 Полный список переменных (локальный запуск и production: `DOMAIN`,
 `TRAEFIK_*`, `POSTGRES_*`, `DOCKER_USERNAME`) — в едином
@@ -176,7 +198,7 @@ Docker Hub → SSH-деплой → Telegram-уведомление. Подро�
 
 ## Тесты и качество
 
-- **209 passed, 1 skipped** (SQLite in-memory и PostgreSQL 16).
+- **231 passed, 1 skipped** (SQLite in-memory и PostgreSQL 16).
 - CI: `test-sqlite` (ruff + pytest) и `test-postgres` (сервисы postgres+redis,
   `TEST_DB_URL`).
 - Покрыто: auth/JWT, CRUD задач, изоляция пользователей, soft-delete,
@@ -184,7 +206,9 @@ Docker Hub → SSH-деплой → Telegram-уведомление. Подро�
   PUT), webhook (403/404/400/503, идемпотентность, лимиты 10/20 MB,
   text/image/document/.exe/.xls), STT/LLM fallback + retry, vision, document
   (PDF/DOCX/TXT/XLSX, fallback OCR), worker (ветвление по `message_type`,
-  идемпотентность, ошибки), Redis Pub/Sub, graceful shutdown, structured logs.
+  идемпотентность, ошибки), общий MAX-бот (регистрация/удаление по MAX
+  `user_id`, ссылка-вход `/portal/enter`, меню команд, callback-кнопки),
+  Redis Pub/Sub, graceful shutdown, structured logs.
 - В тестах используются `dependency_overrides`, `FakeMaxClient` / `FakePool` /
   `FakeRedis` / stub-провайдеры, `httpx.MockTransport` и `caplog` (секреты и
   транскрипты не попадают в логи) — подробнее в
@@ -221,8 +245,10 @@ TEST_DB_URL=postgresql+asyncpg://app:app@localhost:5432/app_test pytest tests -q
   осознанный trade-off для MVP (см. ADR-0009).
 - **Redis Pub/Sub без гарантии доставки** — портал перезапрашивает список
   задач по HTMX-таймеру.
-- **Один бот на пользователя** (`UNIQUE(user_id)` на `max_bots`) — осознанно,
-  см. ADR-0005.
+- **Два режима бота:** общий бот на всё приложение (`MAX_BOT_TOKEN`, аккаунт
+  портала привязан к MAX `user_id`) и «свой бот у пользователя»
+  (`UNIQUE(user_id)` на `max_bots`, см. ADR-0005). Общий бот — для
+  демонстрации/портфолио, где аккаунты создаются в чате.
 - **XLS не поддерживается** — осознанно (см. ADR-0019): конвертируйте файл в
   XLSX; при попытке бот отвечает `MSG_XLS_UNSUPPORTED`.
 - **HTTPS обязателен для webhook MAX** — MAX требует TLS-эндпоинт (Traefik +

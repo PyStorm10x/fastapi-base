@@ -7,13 +7,17 @@ webhook MAX, REST-запросы и WebSocket портала, и ARQ-ворке�
 который скачивает аудио, распознаёт речь, извлекает задачу через GigaChat и
 пишет её в PostgreSQL. Связь между процессами идёт через один Redis: очередь
 ARQ, Pub/Sub-канал `ws:events` и кэш статусов `voice:{mid}`. Все данные
-пользователей изолированы по `user_id` из JWT.
+пользователей изолированы по `user_id` из JWT. Для демонстрации есть
+общий MAX-бот (`MAX_BOT_TOKEN`): webhook `POST /webhooks/max` создаёт
+аккаунт портала по MAX `user_id` и обрабатывает команды/кнопки
+(`max_integration/bot.py`, `max_integration/accounts.py`); аккаунты из него
+обслуживаются тем же токеном в воркере.
 
 ## Диаграмма компонентов
 
 ```mermaid
 flowchart LR
-    MAX["MAX Messenger"] -->|"webhook POST /webhooks/max/{user_id}"| API["FastAPI<br/>main.py"]
+    MAX["MAX Messenger"] -->|"webhook /webhooks/max или /webhooks/max/{user_id}"| API["FastAPI<br/>main.py"]
     API -->|"INSERT voice_messages"| DB[("PostgreSQL")]
     API -->|"enqueue process_voice"| R["Redis"]
     R -->|"очередь ARQ"| W["ARQ worker<br/>worker.py"]
@@ -55,7 +59,7 @@ sequenceDiagram
     R->>W: process_voice(ctx, voice_message_id, request_id)
     W->>DB: есть задача с voice_message_id? → выход (идемпотентность)
     W->>DB: получить max_bots, расшифровать bot_token (Fernet)
-    W->>M: GET /files/{file_id} (MAX Bot API), retry_async
+    W->>M: GET payload.url (медиа MAX), retry_async
     W->>S: transcribe(audio)
     S-->>W: transcript
     W->>DB: сохранить transcript в voice_messages

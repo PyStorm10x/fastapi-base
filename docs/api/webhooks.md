@@ -2,9 +2,16 @@
 
 ## TL;DR
 
-`POST /webhooks/max/{user_id}` — публичный эндпоинт, на который MAX
-присылает события сообщений. Защищён заголовком `X-Max-Bot-Api-Secret`
-(сравнение через `hmac.compare_digest`). Принимает голос (`audio`/`voice`),
+Два webhook-эндпоинта:
+
+- `POST /webhooks/max` — общий MAX-бот портала (`MAX_BOT_TOKEN` /
+  `MAX_WEBHOOK_SECRET`): регистрация/удаление аккаунта в чате, меню команд,
+  callback-кнопки и приём сообщений;
+- `POST /webhooks/max/{user_id}` — режим «свой бот у пользователя»
+  (`max_bots`, секрет из БД).
+
+Оба защищены заголовком `X-Max-Bot-Api-Secret` (сравнение через
+`hmac.compare_digest`). Принимает голос (`audio`/`voice`),
 изображения (`image`/`photo`), документы (`document`/`file`) и текст
 (`message.body.text`). Сообщение сохраняется в `voice_messages` с
 `message_type` (`voice` | `text` | `image` | `document`), идемпотентно по
@@ -28,6 +35,47 @@
 4. ошибка расшифровки секрета или несовпадение → **403** `Invalid secret`.
 
 ## Эндпоинт
+
+### POST /webhooks/max (общий бот портала)
+
+**Аутентификация:** `X-Max-Bot-Api-Secret` (сравнивается с
+`MAX_WEBHOOK_SECRET` из `.env`).
+**Описание:** Webhook общего MAX-бота «Слово в дело». Если
+`MAX_BOT_TOKEN`/`MAX_WEBHOOK_SECRET` не заданы — **404**
+`Global MAX bot is not configured`; без заголовка или с неверным секретом —
+**403**. Код: `max_integration/bot.py::global_max_webhook`.
+
+Webhook регистрируется при старте приложения (`setup_global_bot`,
+`PATCH /me/commands` + `POST /subscriptions`) на
+`{MAX_WEBHOOK_BASE_URL}/webhooks/max` с событиями `message_created`,
+`bot_started`, `message_callback`.
+
+Обрабатываемые события:
+
+| `update_type` | Что делает бот |
+|---|---|
+| `bot_started` | Создаёт аккаунт портала по `user.user_id` (или находит существующий), присылает логин, пароль (только при создании) и кнопку-ссылку «Открыть портал». |
+| `message_created` | Команды `/start`, `/portal`, `/account`, `/reset_password`, `/delete`, `/help`. Текст/голос/фото/документ от зарегистрированного пользователя — дальше в общую обработку (`handle_message_created`: `voice_messages` → ARQ `process_voice`). От незарегистрированного — ответ «Сначала напишите /start». В групповых чатах игнорируется. |
+| `message_callback` | Inline-кнопки: `delete` (спросить подтверждение), `delete_confirm` (удалить аккаунт и данные), `delete_cancel`, `account`, `portal`, `reset_password`. На нажатие отвечает `POST /answers` (`callback_id`). |
+
+Аккаунт привязан к MAX `user_id` (`users.max_user_id`, UNIQUE): один
+MAX-пользователь — один аккаунт портала. Логин генерируется как
+`max<user_id>` (с суффиксом при занятости), пароль — случайный 12 символов
+(хранится bcrypt-хеш). Удаление аккаунта (`/delete` → «Да, удалить»)
+каскадно удаляет `tasks`, `voice_messages` и `max_bots` пользователя.
+
+**Пример curl:**
+
+```bash
+curl -X POST http://localhost:8000/webhooks/max \
+  -H "Content-Type: application/json" \
+  -H "X-Max-Bot-Api-Secret: <MAX_WEBHOOK_SECRET>" \
+  -d '{"update_type": "bot_started", "chat_id": 4242, "user": {"user_id": 4242}}'
+```
+
+Исходный код: `max_integration/bot.py`, `max_integration/accounts.py`
+
+---
 
 ### POST /webhooks/max/{user_id}
 
@@ -138,12 +186,13 @@
   `message.body.text` (текст уступает вложению);
 - **голос** (`audio`/`voice`) → `message_type="voice"`;
 - **изображение** (`image`, алиас `photo`) → `message_type="image"`,
-  `file_id = payload.token or payload.url`, лимит 10 MB
+  `file_id = payload.token or payload.url`, `file_url = payload.url`, лимит 10 MB
   (`MAX_FILE_SIZE_BYTES`);
 - **документ** (`document`, алиас `file`) → `message_type="document"`,
-  `file_id = payload.token or payload.url`; `original_filename` — первое
-  непустое из `payload.filename` / `name` / `title` (в MAX docs поле
-  `filename` не задокументировано), иначе `null`; лимит 20 MB
+  `file_id = payload.token or payload.url`, `file_url = payload.url`;
+  `original_filename` — первое непустое из `attachment.filename` (актуальный
+  MAX `FileAttachment`), затем `payload.filename` / `name` / `title`
+  (fallback), иначе `null`; лимит 20 MB
   (`MAX_DOCUMENT_SIZE_BYTES`); расширения
   `pdf, docx, txt, csv, xlsx, xls` (`SUPPORTED_DOCUMENT_EXTENSIONS`);
   известное неподдерживаемое расширение (`.exe`, `.zip`) → `200 ignored`
@@ -156,17 +205,19 @@
   (`reason=no_supported_media`); пустая/пробельная строка → **400**
   `Invalid update: empty text`; длина `> 4096` (`MAX_TEXT_LENGTH`) → **400**
   `Invalid update: text too long`;
-- `attachment.payload.size` — если передан и превышает лимит (10 MB для
-  voice/image, 20 MB для document), событие игнорируется с `200 {"ok": true}`
-  (`reason=file_too_large`); в MAX API в `payload` обычно только
-  `{url, token}`, тогда размер проверяет воркер при скачивании;
+- `attachment.size` (актуальный MAX `FileAttachment`) или
+  `attachment.payload.size` (fallback) — если передан и превышает лимит
+  (10 MB для voice/image, 20 MB для document), событие игнорируется с
+  `200 {"ok": true}` (`reason=file_too_large`); если размера нет — лимит
+  проверяет воркер при скачивании;
 - отсутствие `token`/`url` у выбранного вложения → **400**
   `Invalid update: missing attachment file id`;
 - `message.recipient.chat_id`, иначе `message.sender.user_id` → `voice_messages.chat_id`
   (куда отвечать в MAX);
-- в `worker.py` при скачивании `get_file(bot_token, file_id)` передаёт
-  `file_id` в путь `/files/{file_id}` (`max_integration/client.py`) —
-  для MAX это `token` вложения.
+- в `worker.py` при скачивании `get_file(bot_token, file_url or file_id)`
+  скачивает медиа по `payload.url` без заголовка `Authorization` (подписанная
+  ссылка MAX; отдельного `GET /files/{fileId}` в API нет). Если `file_url`
+  пуст — fallback на старый путь `/files/{file_id}` с токеном.
 
 **Идемпотентность при дубликате** (`строки 146–186`):
 

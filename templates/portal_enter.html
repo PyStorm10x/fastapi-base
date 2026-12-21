@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Вход на портал{% endblock %}
+{% block heading %}Вход на портал{% endblock %}
+{% block content %}
+<p id="status">Входим в аккаунт...</p>
+<p id="message" class="error"></p>
+<p><a href="/login">Войти по логину и паролю</a></p>
+<script>
+const linkToken = new URLSearchParams(window.location.search).get("token");
+// Убираем токен из адресной строки и истории браузера.
+window.history.replaceState(null, "", "/portal/enter");
+
+async function enter() {
+  if (!linkToken) {
+    document.getElementById("status").textContent = "";
+    document.getElementById("message").textContent =
+      "Ссылка неполная. Откройте бота и нажмите «Открыть портал» ещё раз.";
+    return;
+  }
+  const resp = await fetch("/auth/portal-link", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token: linkToken }),
+  });
+  if (!resp.ok) {
+    document.getElementById("status").textContent = "";
+    document.getElementById("message").textContent =
+      "Ссылка устарела. Откройте бота и нажмите «Открыть портал» ещё раз.";
+    return;
+  }
+  const data = await resp.json();
+  localStorage.setItem("access_token", data.access_token);
+  window.location.href = "/portal/tasks";
+}
+enter();
+</script>
+{% endblock %}

@@ -2,13 +2,82 @@
 
 ## TL;DR
 
-Пользователь портала вводит `bot_token` и `webhook_secret` своего бота;
-бэкенд проверяет токен через `getMe`, регистрирует webhook у MAX
-(`POST /subscriptions`) и сохраняет секреты зашифрованными (Fernet). MAX
-присылает события на `POST /webhooks/max/{user_id}` с заголовком
-`X-Max-Bot-Api-Secret`; бэкенд проверяет секрет, вынимает аудио-вложение из
-update, сохраняет `voice_messages` и ставит задачу в ARQ. Ответы в MAX
-отправляются через `POST /messages` с заголовком `Authorization: <bot_token>`.
+Есть два режима:
+
+- **Общий бот портала** (`MAX_BOT_TOKEN` + `MAX_WEBHOOK_SECRET` в `.env`) —
+  один бот на всё приложение. При старте приложение регистрирует webhook
+  `POST /webhooks/max` (события `message_created`, `bot_started`,
+  `message_callback`) и меню команд `PATCH /me/commands`. Пользователь
+  пишет `/start` — создаётся аккаунт портала, привязанный к MAX `user_id`;
+  бот присылает логин, пароль и кнопку-ссылку на `/portal/enter`, которая
+  сразу входит в аккаунт. `/delete` удаляет аккаунт и все данные.
+- **Свой бот у пользователя** — пользователь портала вводит `bot_token` и
+  `webhook_secret` своего бота; бэкенд проверяет токен через `getMe`,
+  регистрирует webhook у MAX (`POST /subscriptions`) и сохраняет секреты
+  зашифрованными (Fernet).
+
+В обоих режимах MAX присылает события с заголовком `X-Max-Bot-Api-Secret`;
+бэкенд проверяет секрет, вынимает вложение/текст из update, сохраняет
+`voice_messages` и ставит задачу в ARQ. Ответы в MAX отправляются через
+`POST /messages` с заголовком `Authorization: <bot_token>`.
+
+## Общий бот портала (`max_integration/bot.py`)
+
+Код: `max_integration/bot.py` (webhook, команды, меню, callback-кнопки),
+`max_integration/accounts.py` (аккаунты), `auth.py` (ссылка-вход),
+`templates/portal_enter.html`.
+
+### Жизненный цикл аккаунта
+
+1. `bot_started` (нажатие «Начать» / deep-link) или `/start` →
+   `accounts.ensure_account(session, max_user_id, chat_id)`:
+   - если `users.max_user_id` уже есть — возвращается существующий аккаунт
+     (пароль не показывается повторно);
+   - иначе создаётся `User(email="max<user_id>", hashed_password=bcrypt(...),
+     max_user_id=..., max_chat_id=...)`, пароль — 12 случайных символов без
+     похожих (`l/I/1`, `o/O/0`). Гонка двух `/start` ловится через
+     `IntegrityError` → повторный SELECT.
+2. Бот отвечает текстом с логином и паролем (пароль — только при создании)
+   и inline-кнопкой `{"type": "link", "text": "Открыть портал", "url":
+   "https://<домен>/portal/enter?token=..."}`.
+3. Ссылка — JWT HS256 с `purpose="portal_link"`, `sub=user_id`, TTL
+   `PORTAL_LINK_EXPIRE_MINUTES` (7 дней). `get_current_user` отклоняет JWT с
+   `purpose`, поэтому ссылка не работает как Bearer для API: страница
+   `/portal/enter` отправляет токен на `POST /auth/portal-link`, получает
+   обычный `access_token` и переходит на `/portal/tasks`.
+4. Команды: `/start`, `/portal`, `/account`, `/reset_password`, `/delete`,
+   `/help`. `/reset_password` генерирует новый пароль (старый bcrypt-хеш
+   перезаписывается), `/delete` спрашивает подтверждение inline-кнопками
+   `delete_confirm` / `delete_cancel`.
+5. Подтверждение удаления (`delete_confirm`) → `accounts.delete_account`:
+   удаляются `tasks`, `voice_messages`, `max_bots` и сам `User` (порядок
+   важен из-за FK `tasks.voice_message_id → voice_messages.id`).
+
+### Webhook и защита
+
+- `POST /webhooks/max` — `verify_global_secret`: если `MAX_BOT_TOKEN` или
+  `MAX_WEBHOOK_SECRET` пусты → **404**; нет/неверный заголовок
+  `X-Max-Bot-Api-Secret` → **403** (`hmac.compare_digest`).
+- В групповых чатах (`recipient.chat_type != "dialog"`) события игнорируются:
+  личные данные видны только в личном диалоге с ботом.
+- Сообщения не-команд от зарегистрированного пользователя передаются в
+  `webhook.handle_message_created(request, session, user.id, payload)` — тот
+  же разбор вложений/текста, идемпотентность и `enqueue_job("process_voice")`,
+  что и в режиме своего бота. От незарегистрированного — ответ «Сначала
+  напишите /start».
+- `message_callback`: на нажатие отвечает `POST /answers?callback_id=...`
+  (`notification="Готово"`), затем выполняет действие (`delete`,
+  `delete_confirm`, `delete_cancel`, `account`, `portal`,
+  `reset_password`).
+- Ошибки отправки в MAX логируются (`stage=send_error`) и не роняют webhook,
+  чтобы MAX не ретраил и не дублировал события.
+
+### Воркер
+
+`worker.py::_resolve_bot_token`: если задан `MAX_BOT_TOKEN` и у пользователя
+есть `max_user_id` — возвращается общий токен; иначе — личный бот из
+`max_bots` (расшифровка Fernet). Так ответы на голосовые/фото/документы
+уходят от того бота, через которого пришло сообщение.
 
 ## Проблема
 
@@ -26,21 +95,35 @@ MAX не умеет сам «доставлять» голосовые в наш
 
 ### Шаг 1: настройка бота (`PUT /settings/max`)
 
-`settings_app/services.py::save_bot_settings` (строки 16–54) выполняет шаги
-строго по порядку:
+`settings_app/services.py::save_bot_settings` выполняет шаги строго по
+порядку:
 
 1. `max_client.get_me(bot_token)` — `GET {MAX_API_BASE_URL}/me` с заголовком
-   `Authorization: <bot_token>` (`max_integration/client.py:45–55`). Если
-   MAX вернул 401/403 — `MaxAuthError` → API отвечает **400**
-   `Bot token rejected by MAX`. Из ответа берётся `id` → `max_bot_id`.
+   `Authorization: <bot_token>`. Базовый URL —
+   `https://platform-api2.max.ru` (старые `botapi.max.ru` и
+   `platform-api.max.ru` не работают). Если MAX вернул 401/403 —
+   `MaxAuthError` → API отвечает **400** `Bot token rejected by MAX`.
+   Из ответа берётся `user_id` → `max_bot_id`.
 2. `max_client.set_webhook(bot_token, url, secret)` —
-   `POST {MAX_API_BASE_URL}/subscriptions` с JSON `{"url": ..., "secret": ...}`
-   (`max_integration/client.py:57–64`). URL строится как
-   `{MAX_WEBHOOK_BASE_URL}/webhooks/max/{user_id}` (строка 32 сервиса).
+   `POST {MAX_API_BASE_URL}/subscriptions` с JSON
+   `{"url": ..., "update_types": ["message_created"], "secret": ...}`.
+   URL строится как `{MAX_WEBHOOK_BASE_URL}/webhooks/max/{user_id}`.
+   Ответ MAX может быть `200 {"success": false, ...}` — клиент проверяет
+   поле `success` и поднимает `MaxAPIError`.
 3. Только после успеха — запись в `max_bots`: `bot_token_encrypted`,
    `webhook_secret_encrypted` (через `services/crypto.py::encrypt`),
    `max_bot_id`, `is_active=True`. Повторный `PUT` обновляет существующую
    строку (уникальность `max_bots.user_id`).
+
+Токен и `webhook_secret` в `.env` не задаются: каждый пользователь вводит
+их через `PUT /settings/max`. Токен берётся на
+`https://business.max.ru/self` → «Чат-боты» → «⋮» → «Настройки» (нужен
+верифицированный профиль ИП/юрлица/самозанятого — резидента РФ);
+`webhook_secret` — 5–256 символов `[A-Za-z0-9_-]`.
+
+TLS: `platform-api2.max.ru` подписан НУЦ Минцифры, которого нет в certifi,
+поэтому `services/tls.py::build_ssl_context` добавляет
+`certs/russian_trusted_root_ca.pem` (путь — `MAX_CA_BUNDLE`) к публичным CA.
 
 Важно: если `getMe` или `set_webhook` упали, в БД ничего не пишется.
 
@@ -90,7 +173,9 @@ sequenceDiagram
 | `message.body.mid` | `voice_messages.max_message_id`; нет → 400 |
 | `message.body.attachments[]` | ищем `type` `"audio"` или `"voice"` (`_extract_audio`, строки 59–64) |
 | `attachment.payload.token` / `.url` | `voice_messages.file_id` (в приоритете `token`); нет → 400 |
-| `attachment.payload.size` | если передан и > 10 МБ — игнор с 200; в MAX API обычно `size` отсутствует |
+| `attachment.payload.url` | `voice_messages.file_url` — подписанная ссылка для скачивания |
+| `attachment.size` / `payload.size` | если передан и > лимита (10 МБ voice/image, 20 МБ document) — игнор с 200; fallback на `payload.size` |
+| `attachment.filename` / `payload.filename` | `original_filename` для документов (в актуальном MAX — на уровне вложения) |
 | `message.recipient.chat_id` / `message.sender.user_id` | `voice_messages.chat_id` (куда отвечать) |
 
 `MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024` (`webhook.py:20`, `worker.py:30`).
@@ -112,14 +197,15 @@ MAX повторил доставку (см. [ADR-0013](../adr/0013-503-on-arq-p
 
 ### Шаг 3: вызовы MAX API из воркера
 
-- `get_file(bot_token, file_id)` → `GET {base}/files/{file_id}` с
-  `Authorization: <bot_token>` (`max_integration/client.py:87–93`);
-  `file_id` — это `token` вложения MAX.
+- `get_file(bot_token, file_url or file_id)` → скачивает медиа по
+  `payload.url` (подписанная ссылка MAX) **без** заголовка `Authorization`,
+  чтобы токен не утекал на CDN. Если URL нет — fallback на
+  `GET {base}/files/{file_id}` с `Authorization: <bot_token>`.
 - `send_message(bot_token, chat_id, text)` → `POST {base}/messages` с
   `Authorization: <bot_token>`; если `chat_id` числовой — добавляется
-  query-параметр `user_id` (`client.py:74–85`).
+  query-параметр `user_id`.
 - Ошибки клиента: `MaxAuthError` (401/403), `MaxAPIUnavailable` (сеть,
-  таймаут, 5xx), `MaxAPIError` (прочие 4xx) — `client.py:27–43`.
+  таймаут, 5xx), `MaxAPIError` (прочие 4xx и `success: false`).
 
 Заголовок авторизации — `Authorization: <bot_token>`; query-параметр
 `access_token` больше не используется (комментарий в `client.py:47–48`,
@@ -152,11 +238,19 @@ reply` и ответ не отправляется.
 
 ## Частые ловушки
 
-- **Ловушка 1:** передать токен в query-параметре `access_token`.
-  - Почему: старые примеры MAX API использовали query-параметр; актуальный
-    API требует заголовок `Authorization`.
-  - Как избежать: `MaxClient._auth_headers` (`client.py:46–49`); тест
-    `test_max_client_uses_authorization_header`.
+- **Ловушка 1:** передать токен в query-параметре `access_token` или
+  использовать старый домен `botapi.max.ru`.
+  - Почему: старые примеры MAX API использовали query-параметр и другой
+    домен; актуальный API — `https://platform-api2.max.ru` и заголовок
+    `Authorization: <token>`.
+  - Как избежать: `MaxClient._auth_headers` и `config.max_api_base_url`;
+    тесты `test_max_client_uses_authorization_header`,
+    `test_max_client_set_webhook_payload`.
+- **Ловушка 1a:** `CERTIFICATE_VERIFY_FAILED` при запросе к MAX.
+  - Почему: сертификат `platform-api2.max.ru` выпущен НУЦ Минцифры, его
+    нет в стандартном certifi.
+  - Как избежать: `MAX_CA_BUNDLE=certs/russian_trusted_root_ca.pem`
+    (`services/tls.py::build_ssl_context`).
 - **Ловушка 2:** ждать, что дубликат webhook не поставит задачу в очередь.
   - Почему: пока задача не создана, `get_by_voice_message_id` возвращает
     `None`, и повторная доставка снова делает `enqueue_job`.

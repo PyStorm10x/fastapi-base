@@ -25,7 +25,9 @@
 | **Bearer-токен** | Способ передать JWT в заголовке `Authorization: Bearer <token>`. В коде проверяется через `OAuth2PasswordBearer(tokenUrl="/auth/login")` в `users_app/dependencies.py`. |
 | **Fernet** | Симметричное аутентифицированное шифрование из `cryptography`. В проекте шифрует `bot_token` и `webhook_secret` перед сохранением в `max_bots` (`services/crypto.py`). См. [ADR-0007](adr/0007-fernet-encryption.md). |
 | **HMAC** | Код аутентификации сообщения на основе хэша. В webhook секрет сравнивается через `hmac.compare_digest` — это защищает от атак по времени. См. [guides/how-max-bot-works.md](guides/how-max-bot-works.md). |
-| **Webhook** | HTTP-запрос от внешнего сервиса на наш сервер при событии. MAX отправляет webhook на `POST /webhooks/max/{user_id}` при новом сообщении. См. [api/webhooks.md](api/webhooks.md), [guides/how-max-bot-works.md](guides/how-max-bot-works.md). |
+| **Webhook** | HTTP-запрос от внешнего сервиса на наш сервер при событии. MAX отправляет webhook на `POST /webhooks/max` (общий бот) или `POST /webhooks/max/{user_id}` (свой бот) при новом сообщении/команде. См. [api/webhooks.md](api/webhooks.md), [guides/how-max-bot-works.md](guides/how-max-bot-works.md). |
+| **Ссылка-вход (portal link)** | JWT с `purpose="portal_link"` и `sub=user_id`, который бот присылает кнопкой «Открыть портал». Не принимается как Bearer для API; обменивается на `access_token` через `POST /auth/portal-link` (страница `/portal/enter`). TTL — `PORTAL_LINK_EXPIRE_MINUTES`. См. [api/auth.md](api/auth.md). |
+| **max_user_id** | Идентификатор пользователя MAX (`sender.user_id` / `callback.user.user_id`). Хранится в `users.max_user_id` (UNIQUE): один MAX-пользователь = один аккаунт портала в режиме общего бота. См. [guides/how-max-bot-works.md](guides/how-max-bot-works.md). |
 | **X-Max-Bot-Api-Secret** | HTTP-заголовок, в котором MAX передаёт `webhook_secret` бота. Проверяется в `max_integration/webhook.py::verify_max_secret`. |
 
 ## Очередь и события
@@ -46,7 +48,7 @@
 | **Retry и backoff** | Повтор операции при временной ошибке с паузой, растущей экспоненциально. В `services/retry.py::retry_async` — до 3 попыток с задержкой `2**attempt` секунд; повторяются только ошибки, признанные `is_retryable`. См. [guides/how-arq-works.md](guides/how-arq-works.md). |
 | **max_message_id** | Идентификатор сообщения в MAX (`message.body.mid`). Хранится в `voice_messages` с ограничением UNIQUE — дубликат webhook не создаёт вторую запись. |
 | **voice_message_id** | Внешний ключ задачи (`tasks.voice_message_id`) на запись `voice_messages` с ограничением UNIQUE — дубликат обработки не создаёт вторую задачу. |
-| **Мультитенантность** | Изоляция данных разных пользователей в одном приложении. В проекте: `max_bots.user_id` UNIQUE (один бот на пользователя), все запросы фильтруются по `user_id` из JWT. См. [ADR-0005](adr/0005-multitenancy-one-bot-per-user.md), [guides/how-multitenancy-works.md](guides/how-multitenancy-works.md). |
+| **Мультитенантность** | Изоляция данных разных пользователей в одном приложении. В проекте: общий MAX-бот (`users.max_user_id` UNIQUE) или свой бот у пользователя (`max_bots.user_id` UNIQUE); все запросы фильтруются по `user_id` из JWT. См. [ADR-0005](adr/0005-multitenancy-one-bot-per-user.md), [guides/how-multitenancy-works.md](guides/how-multitenancy-works.md). |
 | **Soft-delete** | «Мягкое» удаление: запись не удаляется физически, а получает статус `cancelled`. `DELETE /tasks/{id}` переводит задачу в `TaskStatus.cancelled`. См. [ADR-0015](adr/0015-soft-delete-tasks.md). |
 
 ## Интеграции
@@ -89,7 +91,8 @@
 |---|---|
 | **message_type** | Поле `voice_messages.message_type` (`String(16)`, `default='voice'`) — тип входа: `voice`, `text`, `image`, `document`. Воркер ветвится по нему в `_process_voice`. См. [ADR-0017](adr/0017-multi-media-input.md). |
 | **text_content** | Поле `voice_messages.text_content` (`Text`, nullable) — текст сообщения для `message_type='text'`; воркер использует его как `transcript`. |
-| **original_filename** | Поле `voice_messages.original_filename` (`String(255)`, nullable) — имя файла документа из MAX (`payload.filename`/`name`/`title`), используется для маршрутизации по расширению и проверки `.xls`. |
+| **original_filename** | Поле `voice_messages.original_filename` (`String(255)`, nullable) — имя файла документа из MAX (`attachment.filename`, fallback `payload.filename`/`name`/`title`), используется для маршрутизации по расширению и проверки `.xls`. |
+| **file_url** | Поле `voice_messages.file_url` (`Text`, nullable) — подписанная ссылка на медиа из `payload.url`; по ней воркер скачивает файл (fallback — `file_id`). |
 | **VisionProvider** | Абстрактный базовый класс OCR-провайдера в `services/vision.py`: `async def extract_text(image_bytes, mime) -> str`. См. [ADR-0017](adr/0017-multi-media-input.md). |
 | **GigaChatVisionProvider** | Multimodal-провайдер GigaChat: отправляет изображение как `image_url` с data-URL и возвращает свободный текст (OCR); структуру далее извлекает `llm.extract`. |
 | **TesseractProvider** | Локальный OCR-провайдер через `pytesseract` (`lang="rus+eng"`, fallback `eng`); системная зависимость `tesseract-ocr` установлена в `deploy/Dockerfile`. |

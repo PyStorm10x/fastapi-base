@@ -36,11 +36,11 @@ Webhook парсит `message.body` в таком порядке:
    `audio`/`voice` > `image`/`photo` > `document`/`file`.
    - `audio`/`voice` → `message_type="voice"`;
    - `image`/`photo` → `message_type="image"`, `file_id = payload.token or
-     payload.url`;
+     payload.url`, `file_url = payload.url`;
    - `document`/`file` → `message_type="document"`, `file_id = payload.token
-     or payload.url`, `original_filename` — первое непустое из
-     `payload.filename` / `name` / `title` (в MAX docs поле `filename` не
-     зафиксировано), иначе `None`.
+     or payload.url`, `file_url = payload.url`, `original_filename` — первое
+     непустое из `attachment.filename` (актуальный MAX `FileAttachment`),
+     затем `payload.filename` / `name` / `title`, иначе `None`.
 2. **Текст** (`body.text`) — только если вложений нет (текст уступает
    вложению). `message_type="text"`, `text_content = str(body.text)`,
    `file_id = None`.
@@ -48,8 +48,9 @@ Webhook парсит `message.body` в таком порядке:
 Лимиты и валидация:
 
 - `MAX_FILE_SIZE_BYTES = 10 MB` — для voice/image; `MAX_DOCUMENT_SIZE_BYTES
-  = 20 MB` — для document; если `payload.size` передан и превышает лимит →
-  `200 ignored` (`reason=file_too_large`), иначе лимит проверяет воркер;
+  = 20 MB` — для document; если `attachment.size` (или fallback
+  `payload.size`) передан и превышает лимит → `200 ignored`
+  (`reason=file_too_large`), иначе лимит проверяет воркер;
 - `MAX_TEXT_LENGTH = 4096`: отсутствие `body.text` (вложений нет) → `200
   ignored` (`reason=no_supported_media`), пустая/пробельная строка или
   `> 4096` → `400`, чтобы MAX не ретраил;
@@ -68,7 +69,9 @@ Webhook парсит `message.body` в таком порядке:
   | `image` | `document`;
 - `text_content: Text`, nullable;
 - `original_filename: String(255)`, nullable;
-- `file_id` — nullable (у текста файла нет).
+- `file_id` — nullable (у текста файла нет);
+- `file_url: Text`, nullable — подписанная ссылка на медиа из `payload.url`
+  (миграция `9c1e7f2a4b6d_add_file_url_to_voice_messages.py`).
 
 ### 3. Воркер (`worker.py::_process_voice`)
 
@@ -79,12 +82,16 @@ Webhook парсит `message.body` в таком порядке:
 if voice.message_type == "text":
     transcript = voice.text_content  # пустой → stage=text_empty → failed
 elif voice.message_type == "image":
-    file_bytes = await retry_async(lambda: max_client.get_file(bot_token, voice.file_id))
+    file_bytes = await retry_async(
+        lambda: max_client.get_file(bot_token, voice.file_url or voice.file_id)
+    )
     # лимит 10 MB → vision_provider.extract_text(file_bytes, "image/jpeg")
 elif voice.message_type == "document":
     if (voice.original_filename or "").lower().endswith(".xls"):
         # MSG_XLS_UNSUPPORTED, статус failed, без скачивания и без провайдера
-    file_bytes = await retry_async(lambda: max_client.get_file(bot_token, voice.file_id))
+    file_bytes = await retry_async(
+        lambda: max_client.get_file(bot_token, voice.file_url or voice.file_id)
+    )
     # лимит 20 MB → document_provider.extract_text(bytes, filename, "application/octet-stream")
 else:  # voice (default) — существующий flow: get_file → STT
 ```

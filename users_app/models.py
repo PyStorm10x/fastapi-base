@@ -10,8 +10,16 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Для аккаунтов из общего MAX-бота в email хранится логин (например,
+    # max123456789); для старых аккаунтов — email. Поле уникально в обоих
+    # случаях.
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Привязка к пользователю MAX (один MAX-пользователь = один аккаунт).
+    max_user_id: Mapped[str | None] = mapped_column(
+        String(64), unique=True, nullable=True, index=True
+    )
+    max_chat_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     extraction_template: Mapped[str] = mapped_column(
         String(64),
         default="task",

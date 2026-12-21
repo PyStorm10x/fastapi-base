@@ -32,7 +32,12 @@ async def save_bot_settings(
     is_active=False, чтобы воркер не принимал от него события.
     """
     me = await max_client.get_me(bot_token)
-    max_bot_id = str(me["id"]) if me.get("id") is not None else None
+    # Актуальный MAX GET /me возвращает user_id; id — fallback для
+    # старых ответов и моков.
+    raw_bot_id = me.get("user_id")
+    if raw_bot_id is None:
+        raw_bot_id = me.get("id")
+    max_bot_id = str(raw_bot_id) if raw_bot_id is not None else None
 
     webhook_url = f"{webhook_base_url.rstrip('/')}/webhooks/max/{user_id}"
 

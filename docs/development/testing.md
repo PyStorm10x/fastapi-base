@@ -63,7 +63,7 @@ CI (`.github/workflows/ci.yml`) гоняет два job'а: `test-sqlite` (ruff 
 | Что подменяем | Как | Где |
 |---|---|---|
 | Сессия БД | `app.dependency_overrides[get_async_session]` | `tests/conftest.py:81–85` |
-| `MaxClient` в API | `app.dependency_overrides[get_max_client] = lambda: fake` | `tests/test_settings.py:33–44` |
+| `MaxClient` в API | `app.dependency_overrides[get_max_client] = lambda: fake` | `tests/test_settings.py:33–44`, `tests/test_bot_accounts.py` |
 | `MaxClient` в воркере | `FakeMaxClient` в `ctx["max_client"]` (методы `get_file`, `send_message`) | `tests/test_stt_llm.py:32–46`, `tests/test_worker_events.py:119–124` |
 | ARQ-пул | `app.state.arq_pool = FakePool()` (запоминает `jobs`) | `tests/test_webhook.py:10–15`, фикстура `pool` (строки 83–92) |
 | Redis в webhook | `app.state.redis = FakeRedis()` / `BrokenRedis()` | `tests/test_stt_llm.py:49–62`, `tests/test_worker_events.py:57–67,81–83` |
@@ -127,6 +127,7 @@ await worker.process_voice(ctx, 1)
 | `tests/test_webhook.py` | 11 | 403 (нет/неверный секрет, неактивный бот), 404 (нет бота), 400 (невалидный JSON), валидный голос → запись + `enqueue_job`, дубликат → одна `voice_messages`, 503 при `arq_pool=None` + повтор, лимит 10 МБ, игнор текста и чужого `update_type` |
 | `tests/test_stt_llm.py` | 11 | Stub детерминирован, `is_retryable`, `FallbackProvider`, `process_voice` (создание задачи и ответ), идемпотентность, `STTUnavailable`, LLM 5xx ×3 → `failed`, `LLMInvalidResponse` → повтор и успех, секреты не в логах, `MaxClient` использует `Authorization` и не `access_token`, сквозной дубль webhook+воркер |
 | `tests/test_worker_events.py` | 6 | `PUBLISH → subscriber → publish_local`, subscriber переживает ошибку Redis, дубликат webhook с существующей задачей не ставит в очередь, Redis недоступен в webhook → всё равно enqueue, graceful shutdown без ошибок, `JsonFormatter` + `request_id` |
+| `tests/test_bot_accounts.py` | 16 | Общий MAX-бот: проверка секрета (403/404), `bot_started`/`/start` → аккаунт + логин/пароль + кнопка-ссылка, повторный `/start` без дубля, вход по логину/паролю, `POST /auth/portal-link` и запрет ссылки как Bearer, `/portal/enter`, `/delete` с подтверждением и каскадным удалением, `/reset_password`, текст без регистрации, голосовое → `enqueue_job`, ошибка отправки не роняет webhook, групповой чат игнорируется, `setup_global_bot` (webhook + меню), выбор общего токена в воркере |
 | `tests/conftest.py` | — | Фикстуры (`test_fernet_key` — не тест, а autouse-фикстура) |
 
 ## Как добавить новый тест

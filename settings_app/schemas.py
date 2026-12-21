@@ -10,8 +10,15 @@ class MaxBotSettingsRead(BaseModel):
 
 
 class MaxBotSettingsWrite(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     bot_token: str = Field(min_length=1)
-    webhook_secret: str = Field(min_length=1)
+    # Ограничения MAX API: secret — 5–256 символов [A-Za-z0-9_-].
+    webhook_secret: str = Field(
+        min_length=5,
+        max_length=256,
+        pattern=r"^[A-Za-z0-9_-]+$",
+    )
 
 
 class MaxBotSettingsSaved(BaseModel):

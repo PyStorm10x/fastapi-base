@@ -1,3 +1,4 @@
+import json
 import logging
 
 import httpx
@@ -7,7 +8,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import services.retry as retry_module
 import worker
-from max_integration.client import MaxClient
+from max_integration.client import MaxAPIError, MaxClient
 from max_integration.models import VoiceMessage
 from services.crypto import encrypt
 from services.document import StubDocumentProvider
@@ -341,19 +342,87 @@ async def test_max_client_uses_authorization_header():
     def handler(request: httpx.Request) -> httpx.Response:
         captured.append(request)
         if request.url.path == "/me":
-            return httpx.Response(200, json={"id": "1"})
+            return httpx.Response(200, json={"user_id": 1})
         return httpx.Response(200, json={"ok": True})
 
     transport = httpx.MockTransport(handler)
     async with httpx.AsyncClient(transport=transport) as http:
-        client = MaxClient(http, base_url="https://botapi.max.ru")
+        client = MaxClient(http, base_url="https://platform-api2.max.ru")
         await client.get_me("secret-token")
         await client.send_message("secret-token", "777", "hi")
 
     assert captured
     for request in captured:
+        assert request.url.host == "platform-api2.max.ru"
         assert request.headers["Authorization"] == "secret-token"
         assert "access_token" not in request.url.params
+
+
+async def test_max_client_set_webhook_payload():
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(200, json={"success": True})
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as http:
+        client = MaxClient(http, base_url="https://platform-api2.max.ru")
+        await client.set_webhook(
+            "secret-token",
+            "https://example.com/webhooks/max/1",
+            "secret-1",
+        )
+
+    assert len(captured) == 1
+    request = captured[0]
+    assert request.method == "POST"
+    assert request.url.path == "/subscriptions"
+    assert request.headers["Authorization"] == "secret-token"
+    assert json.loads(request.content) == {
+        "url": "https://example.com/webhooks/max/1",
+        "update_types": ["message_created"],
+        "secret": "secret-1",
+    }
+
+
+async def test_max_client_success_false_raises():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "success": False,
+                "code": "access.denied",
+                "message": "denied",
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as http:
+        client = MaxClient(http, base_url="https://platform-api2.max.ru")
+        with pytest.raises(MaxAPIError, match="access.denied"):
+            await client.set_webhook(
+                "secret-token",
+                "https://example.com/webhooks/max/1",
+                "secret-1",
+            )
+
+
+async def test_max_client_get_file_by_url_without_auth():
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(200, content=b"media-bytes")
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as http:
+        client = MaxClient(http, base_url="https://platform-api2.max.ru")
+        data = await client.get_file("secret-token", "https://cdn.max.ru/f/1")
+
+    assert data == b"media-bytes"
+    assert str(captured[0].url) == "https://cdn.max.ru/f/1"
+    assert "Authorization" not in captured[0].headers
 
 
 async def test_duplicate_max_message_id_webhook_and_worker(client, db_engine):

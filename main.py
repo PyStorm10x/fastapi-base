@@ -11,10 +11,14 @@ from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
 
 from config import settings
+from max_integration.bot import router as bot_router
+from max_integration.bot import setup_global_bot
+from max_integration.client import MaxClient
 from max_integration.events import WS_CHANNEL, subscriber_loop
 from max_integration.webhook import router as webhook_router
 from services.logging import request_id_var, setup_logging
 from services.ratelimit import LOGIN_RULE, REGISTER_RULE, check_rate_limit
+from services.tls import build_ssl_context
 from settings_app.router import router as settings_router
 from tasks_app.portal import router as portal_router
 from tasks_app.router import router as tasks_router
@@ -47,8 +51,15 @@ async def lifespan(app: FastAPI):
         app.state.arq_pool = None
 
     app.state.http_client = httpx.AsyncClient(
-        timeout=httpx.Timeout(connect=5.0, read=30.0, write=30.0, pool=5.0)
+        timeout=httpx.Timeout(connect=5.0, read=30.0, write=30.0, pool=5.0),
+        verify=build_ssl_context(),
     )
+    # Общий MAX-бот: регистрируем webhook и меню команд (если задан
+    # MAX_BOT_TOKEN). Ошибки MAX не должны ронять запуск приложения.
+    try:
+        await setup_global_bot(MaxClient(http_client=app.state.http_client))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Global MAX bot setup failed: %s", type(exc).__name__)
     app.state.redis = _create_redis()
     app.state.ws_subscriber_task = asyncio.create_task(
         subscriber_loop(app.state.redis, _ws_event_handler, WS_CHANNEL)
@@ -97,6 +108,7 @@ async def request_id_middleware(request: Request, call_next):
 _RATE_LIMITED_PATHS = {
     "/auth/login": LOGIN_RULE,
     "/auth/register": REGISTER_RULE,
+    "/auth/portal-link": REGISTER_RULE,
 }
 
 
@@ -125,6 +137,7 @@ async def rate_limit_middleware(request: Request, call_next):
 
 app.include_router(users_router)
 app.include_router(settings_router)
+app.include_router(bot_router)
 app.include_router(webhook_router)
 app.include_router(tasks_router)
 app.include_router(ws_router)

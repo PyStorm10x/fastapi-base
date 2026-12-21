@@ -9,7 +9,8 @@
 
 ## Аутентификация
 
-- `/auth/register`, `/auth/login` — публичные.
+- `/auth/register`, `/auth/login`, `/auth/portal-link` — публичные
+  (`/auth/login` и `/auth/portal-link` под rate limit по IP).
 - `/auth/me` — `Authorization: Bearer <access_token>`.
 
 ## Эндпоинты
@@ -109,11 +110,54 @@ curl -X POST http://localhost:8000/auth/login \
 
 ---
 
+### POST /auth/portal-link
+
+**Аутентификация:** нет (токен передаётся в теле)
+**Описание:** Обменять ссылку-вход из MAX-бота на обычный access-токен.
+Код: `users_app/router.py::portal_link_login`.
+
+**Тело запроса** (`PortalLinkRequest`):
+
+```json
+{"token": "<JWT из ссылки /portal/enter?token=...>"}
+```
+
+Токен ссылки — JWT HS256 с `purpose="portal_link"` и `sub=user_id`,
+выдаётся ботом (`auth.py::create_portal_link_token`, TTL
+`PORTAL_LINK_EXPIRE_MINUTES`, по умолчанию 7 дней). Такой токен **не**
+принимается как Bearer для API (`get_current_user` отклоняет любой JWT с
+`purpose`) и не даёт доступа к чужому аккаунту: `user_id` берётся из
+подписанного токена. Аккаунт должен быть создан через бота
+(`users.max_user_id IS NOT NULL`).
+
+**Ответ 200** (`Token`): обычный `access_token` (см. `/auth/login`).
+
+**Ошибки:**
+
+| Код | Когда | Тело |
+|---|---|---|
+| 401 | Битый/просроченный токен, `purpose` не тот, аккаунт не найден или не из бота | `{"detail": "Invalid or expired portal link"}` |
+| 422 | Пустой `token` | `{"detail": [...]}` |
+
+Страница `/portal/enter?token=...` (`templates/portal_enter.html`) сама
+вызывает этот эндпоинт, сохраняет `access_token` в `localStorage` и
+перенаправляет на `/portal/tasks`.
+
+**Пример curl:**
+
+```bash
+curl -X POST http://localhost:8000/auth/portal-link \
+  -H "Content-Type: application/json" \
+  -d '{"token": "<portal_link_token>"}'
+```
+
+---
+
 ### GET /auth/me
 
 **Аутентификация:** Bearer JWT
 **Описание:** Вернуть текущего пользователя. Код:
-`users_app/router.py:50–54`.
+`users_app/router.py::read_me`.
 
 **Ответ 200** (`UserRead`):
 

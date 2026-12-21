@@ -45,18 +45,21 @@ B2B-клиенты хотят разные сценарии на одном и �
   (`reason=no_supported_media`); пустая/пробельная строка или длина
   `> 4096` (`MAX_TEXT_LENGTH`) → `400`, чтобы MAX не ретраил.
 - Изображения: `attachment.type == "image"` (принимается алиас `"photo"`),
-  `file_id = payload.token or payload.url`, лимит 10 MB
-  (`MAX_FILE_SIZE_BYTES`).
+  `file_id = payload.token or payload.url`, `file_url = payload.url`, лимит
+  10 MB (`MAX_FILE_SIZE_BYTES`).
 - Документы: `attachment.type in ("document", "file")`, имя файла берётся
-  defensively из `payload.filename` / `name` / `title` (в MAX docs поле
-  `filename` не задокументировано), иначе `None`; лимит 20 MB
-  (`MAX_DOCUMENT_SIZE_BYTES`); расширения
+  из `attachment.filename` (актуальный MAX `FileAttachment`), затем
+  defensively из `payload.filename` / `name` / `title`, иначе `None`; лимит
+  20 MB (`MAX_DOCUMENT_SIZE_BYTES`); расширения
   `pdf, docx, txt, csv, xlsx, xls` (`SUPPORTED_DOCUMENT_EXTENSIONS`).
   Неизвестное расширение (`.exe`, `.zip`) → `200 ignored`
   (`reason=unsupported_document`). `.xls` webhook принимает, воркер
   отклоняет с `MSG_XLS_UNSUPPORTED` (см. [ADR-0019](0019-document-parsing.md)).
-- Если `payload.size` передан и превышает лимит → `200 ignored`
-  (`reason=file_too_large`); иначе лимит проверяет воркер при скачивании.
+- Если `attachment.size` (или fallback `payload.size`) передан и превышает
+  лимит → `200 ignored` (`reason=file_too_large`); иначе лимит проверяет
+  воркер при скачивании.
+- Медиа скачивается воркером по `file_url` (`payload.url`, подписанная ссылка
+  MAX) без `Authorization`; fallback — старый путь `/files/{file_id}`.
 
 ### Воркер (`worker.py::_process_voice`)
 

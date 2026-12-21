@@ -19,3 +19,8 @@ async def get_by_email(session: AsyncSession, email: str) -> User | None:
 
 async def get_by_id(session: AsyncSession, user_id: int) -> User | None:
     return await session.get(User, user_id)
+
+
+async def get_by_max_user_id(session: AsyncSession, max_user_id: str) -> User | None:
+    result = await session.execute(select(User).where(User.max_user_id == max_user_id))
+    return result.scalar_one_or_none()

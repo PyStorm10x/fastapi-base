@@ -3,10 +3,11 @@
 ## TL;DR
 
 Всё приложение отдаётся одним FastAPI-процессом (`main.py`): JSON REST API
-(`/auth`, `/tasks`, `/settings`), публичный webhook MAX
-(`/webhooks/max/{user_id}`), WebSocket (`/ws/tasks`) и HTML-страницы портала
-(`/login`, `/register`, `/portal/tasks`). REST и портал используют
-Bearer JWT, webhook — заголовок `X-Max-Bot-Api-Secret`, WebSocket — JWT в
+(`/auth`, `/tasks`, `/settings`), публичные webhook'и MAX
+(`/webhooks/max` для общего бота и `/webhooks/max/{user_id}` для своего),
+WebSocket (`/ws/tasks`) и HTML-страницы портала (`/login`, `/register`,
+`/portal/enter`, `/portal/tasks`). REST и портал используют Bearer JWT,
+webhook — заголовок `X-Max-Bot-Api-Secret`, WebSocket — JWT в
 query-параметре. Базовый URL — домен, на который указывает `DOMAIN`
 (локально — `http://localhost:8000`).
 
@@ -18,9 +19,12 @@ flowchart LR
         H["GET /health"]
         REG["POST /auth/register"]
         LOGIN["POST /auth/login"]
+        PLINK["POST /auth/portal-link"]
+        WH_GLOBAL["POST /webhooks/max<br/>X-Max-Bot-Api-Secret"]
         WH["POST /webhooks/max/{user_id}<br/>X-Max-Bot-Api-Secret"]
         P_LOGIN["GET /login"]
         P_REG["GET /register"]
+        P_ENTER["GET /portal/enter?token=..."]
         P_TASKS["GET /portal/tasks"]
     end
     subgraph JWT["Bearer JWT"]
@@ -47,9 +51,9 @@ HTML-страницы портала (`/login`, `/register`, `/portal/tasks`,
 
 | Способ | Где используется | Как передаётся |
 |---|---|---|
-| Нет (public) | `GET /health`, `POST /auth/register`, `POST /auth/login`, `GET /login`, `GET /register`, `GET /portal/tasks` | — |
+| Нет (public) | `GET /health`, `POST /auth/register`, `POST /auth/login`, `POST /auth/portal-link`, `GET /login`, `GET /register`, `GET /portal/enter`, `GET /portal/tasks` | — |
 | Bearer JWT | `/auth/me`, `/tasks*`, `/settings/max`, `GET /portal/tasks/items` | `Authorization: Bearer <access_token>` |
-| Webhook secret | `POST /webhooks/max/{user_id}` | заголовок `X-Max-Bot-Api-Secret: <webhook_secret>` |
+| Webhook secret | `POST /webhooks/max`, `POST /webhooks/max/{user_id}` | заголовок `X-Max-Bot-Api-Secret: <webhook_secret>` |
 | Query JWT | `WS /ws/tasks` | `?token=<access_token>` |
 
 JWT выпускается `POST /auth/login` (`auth.py::create_access_token`):

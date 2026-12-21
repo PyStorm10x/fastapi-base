@@ -5,6 +5,17 @@ from config import settings
 # Размер чанка при стриминге медиа из MAX.
 _CHUNK_SIZE = 256 * 1024
 
+# События для личного бота (webhook /webhooks/max/{user_id}).
+_WEBHOOK_UPDATE_TYPES = ["message_created"]
+
+# События для общего бота портала (webhook /webhooks/max): сообщения,
+# запуск бота и нажатия inline-кнопок.
+GLOBAL_WEBHOOK_UPDATE_TYPES = [
+    "message_created",
+    "bot_started",
+    "message_callback",
+]
+
 
 class MaxAPIError(Exception):
     """Базовая ошибка обращения к MAX API."""
@@ -68,6 +79,18 @@ class MaxClient:
                 f"MAX API returned {response.status_code}",
                 status_code=response.status_code,
             )
+        # POST/DELETE /subscriptions и ещё часть методов могут вернуть
+        # HTTP 200 с {"success": false, "code": ..., "message": ...}.
+        # Без проверки ошибка подписки выглядела бы как успех.
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and data.get("success") is False:
+            code = data.get("code")
+            message = data.get("message")
+            details = ": ".join(str(part) for part in (code, message) if part)
+            raise MaxAPIError(details or "MAX API returned success=false")
         return response
 
     @staticmethod
@@ -82,12 +105,49 @@ class MaxClient:
         )
         return response.json()
 
-    async def set_webhook(self, bot_token: str, url: str, secret: str) -> bool:
+    async def set_webhook(
+        self,
+        bot_token: str,
+        url: str,
+        secret: str,
+        update_types: list[str] | None = None,
+    ) -> bool:
         await self._request(
             "POST",
             "/subscriptions",
             headers=self._auth_headers(bot_token),
-            json={"url": url, "secret": secret},
+            json={
+                "url": url,
+                "update_types": update_types or _WEBHOOK_UPDATE_TYPES,
+                "secret": secret,
+            },
+        )
+        return True
+
+    async def set_commands(self, bot_token: str, commands: list[dict]) -> bool:
+        """Меню команд бота в MAX (PATCH /me/commands)."""
+        await self._request(
+            "PATCH",
+            "/me/commands",
+            headers=self._auth_headers(bot_token),
+            json={"commands": commands},
+        )
+        return True
+
+    async def answer_callback(
+        self,
+        bot_token: str,
+        callback_id: str,
+        notification: str | None = None,
+    ) -> bool:
+        """Ответ на нажатие inline-кнопки (POST /answers)."""
+        body = {"notification": notification} if notification else {}
+        await self._request(
+            "POST",
+            "/answers",
+            headers=self._auth_headers(bot_token),
+            params={"callback_id": callback_id},
+            json=body,
         )
         return True
 
@@ -99,7 +159,13 @@ class MaxClient:
         )
         return True
 
-    async def send_message(self, bot_token: str, chat_id: str, text: str) -> dict:
+    async def send_message(
+        self,
+        bot_token: str,
+        chat_id: str,
+        text: str,
+        buttons: list[list[dict]] | None = None,
+    ) -> dict:
         # MAX различает личный диалог (user_id) и чат (chat_id).
         # Положительный числовой id — личный диалог; всё остальное
         # (в т.ч. отрицательный id группового чата) — чат.
@@ -109,12 +175,20 @@ class MaxClient:
             params = {"user_id": chat_id}
         else:
             params = {"chat_id": chat_id}
+        body: dict = {"text": text}
+        if buttons:
+            body["attachments"] = [
+                {
+                    "type": "inline_keyboard",
+                    "payload": {"buttons": buttons},
+                }
+            ]
         response = await self._request(
             "POST",
             "/messages",
             headers=self._auth_headers(bot_token),
             params=params,
-            json={"text": text},
+            json=body,
         )
         return response.json()
 
@@ -123,18 +197,30 @@ class MaxClient:
     ) -> bytes:
         """Скачивает медиа из MAX.
 
+        В актуальном MAX API вложение содержит payload.url — подписанную
+        ссылку на медиа (отдельного GET /files/{fileId} в API нет).
+        Токен бота на этот URL не отправляем, чтобы не утекал на CDN.
+        Если передан не URL, а идентификатор — используется старый путь
+        GET {base}/files/{id} (для совместимости со старыми записями).
+
         При заданном max_bytes читает поток чанками и прерывает чтение
         на лимите, а не грузит файл целиком в память (лимит приходит
         от MAX не всегда, поэтому проверяется на стороне клиента).
         """
-        async with self._http.stream(
-            "GET",
-            f"{self._base_url}/files/{file_id}",
-            headers=self._auth_headers(bot_token),
-        ) as response:
+        if file_id.startswith(("http://", "https://")):
+            url = file_id
+            headers = None
+        else:
+            url = f"{self._base_url}/files/{file_id}"
+            headers = self._auth_headers(bot_token)
+        async with self._http.stream("GET", url, headers=headers) as response:
             status = response.status_code
             if status in (401, 403):
-                raise MaxAuthError("MAX rejected bot token", status_code=status)
+                if headers is not None:
+                    raise MaxAuthError("MAX rejected bot token", status_code=status)
+                raise MaxAPIError(
+                    f"MAX media URL rejected with {status}", status_code=status
+                )
             if status >= 500 or status == 429:
                 raise MaxAPIUnavailable(
                     f"MAX API returned {status}",

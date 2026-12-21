@@ -4,6 +4,7 @@ from typing import Any
 import httpx
 from arq.connections import RedisSettings
 from redis.asyncio import Redis
+from sqlalchemy import select
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -35,6 +36,7 @@ from services.stt import (
     STTUnavailable,
     get_stt_provider,
 )
+from services.tls import build_ssl_context
 from services.vision import (
     VisionProvider,
     VisionUnavailable,
@@ -54,6 +56,25 @@ MAX_DOCUMENT_SIZE_BYTES = 20 * 1024 * 1024
 # Длины колонок Task (tasks_app/models.py) — обрезаем перед записью.
 _MAX_TITLE_LEN = 500
 _MAX_ASSIGNEE_LEN = 255
+
+
+async def _resolve_bot_token(session, user_id: int) -> str | None:
+    """Токен бота для ответа пользователю.
+
+    Аккаунты, созданные через общего MAX-бота (есть max_user_id),
+    обслуживаются общим токеном MAX_BOT_TOKEN; остальные — личным
+    ботом из max_bots (режим PUT /settings/max).
+    """
+    if settings.max_bot_token:
+        max_user_id = await session.scalar(
+            select(User.max_user_id).where(User.id == user_id)
+        )
+        if max_user_id is not None:
+            return settings.max_bot_token
+    bot = await settings_services.get_bot_settings(session, user_id)
+    if bot is None or not bot.is_active:
+        return None
+    return decrypt(bot.bot_token_encrypted)
 
 
 def _truncate(value: str | None, limit: int) -> str | None:
@@ -155,16 +176,14 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
             )
             return
 
-        bot = await settings_services.get_bot_settings(session, voice.user_id)
-        if bot is None or not bot.is_active:
+        bot_token = await _resolve_bot_token(session, voice.user_id)
+        if bot_token is None:
             logger.error(
                 "voice_message_id=%s: bot not configured or inactive",
                 voice_message_id,
             )
             await _set_voice_status(redis, voice.max_message_id, "failed")
             return
-
-        bot_token = decrypt(bot.bot_token_encrypted)
         vision_provider: VisionProvider = ctx["vision_provider"]
         document_provider: DocumentProvider = ctx["document_provider"]
 
@@ -184,7 +203,7 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
             try:
                 file_bytes = await retry_async(
                     lambda: max_client.get_file(
-                        bot_token, voice.file_id, MAX_FILE_SIZE_BYTES
+                        bot_token, voice.file_url or voice.file_id, MAX_FILE_SIZE_BYTES
                     )
                 )
             except MaxFileTooLarge:
@@ -246,7 +265,9 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
             try:
                 file_bytes = await retry_async(
                     lambda: max_client.get_file(
-                        bot_token, voice.file_id, MAX_DOCUMENT_SIZE_BYTES
+                        bot_token,
+                        voice.file_url or voice.file_id,
+                        MAX_DOCUMENT_SIZE_BYTES,
                     )
                 )
             except MaxFileTooLarge:
@@ -297,7 +318,7 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
             try:
                 file_bytes = await retry_async(
                     lambda: max_client.get_file(
-                        bot_token, voice.file_id, MAX_FILE_SIZE_BYTES
+                        bot_token, voice.file_url or voice.file_id, MAX_FILE_SIZE_BYTES
                     )
                 )
             except MaxFileTooLarge:
@@ -472,7 +493,8 @@ async def startup(ctx: dict[str, Any]) -> None:
     ctx["engine"] = engine
     ctx["session_factory"] = async_sessionmaker(engine, expire_on_commit=False)
     ctx["http_client"] = httpx.AsyncClient(
-        timeout=httpx.Timeout(connect=5.0, read=30.0, write=30.0, pool=5.0)
+        timeout=httpx.Timeout(connect=5.0, read=30.0, write=30.0, pool=5.0),
+        verify=build_ssl_context(),
     )
     ctx["max_client"] = MaxClient(http_client=ctx["http_client"])
     ctx["llm_client"] = GigaChatClient(http_client=ctx["http_client"])

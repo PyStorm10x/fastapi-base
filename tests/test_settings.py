@@ -13,7 +13,7 @@ class FakeMaxClient:
     def __init__(self) -> None:
         self.get_me_calls: list[str] = []
         self.set_webhook_calls: list[tuple[str, str, str]] = []
-        self.me_result: dict = {"id": "max-bot-42"}
+        self.me_result: dict = {"user_id": "max-bot-42"}
         self.me_error: Exception | None = None
         self.webhook_error: Exception | None = None
 
@@ -144,13 +144,13 @@ async def test_read_settings_hides_secrets(client, fake_max):
 
 async def test_repeat_put_updates_existing_row(client, fake_max, db_engine):
     headers = await _auth_headers(client, "repeat@example.com")
-    payload = {"bot_token": "t1", "webhook_secret": "s1"}
+    payload = {"bot_token": "t1", "webhook_secret": "secret-1"}
     first = await client.put("/settings/max", json=payload, headers=headers)
     assert first.status_code == 200
-    fake_max.me_result = {"id": "max-bot-99"}
+    fake_max.me_result = {"user_id": "max-bot-99"}
     second = await client.put(
         "/settings/max",
-        json={"bot_token": "t2", "webhook_secret": "s2"},
+        json={"bot_token": "t2", "webhook_secret": "secret-2"},
         headers=headers,
     )
     assert second.status_code == 200
@@ -165,7 +165,7 @@ async def test_repeat_put_updates_existing_row(client, fake_max, db_engine):
         bot = await session.scalar(select(MaxBot))
         assert bot.max_bot_id == "max-bot-99"
         assert decrypt(bot.bot_token_encrypted) == "t2"
-        assert decrypt(bot.webhook_secret_encrypted) == "s2"
+        assert decrypt(bot.webhook_secret_encrypted) == "secret-2"
 
 
 async def test_user_a_cannot_change_user_b_settings(client, fake_max, db_engine):
@@ -177,7 +177,7 @@ async def test_user_a_cannot_change_user_b_settings(client, fake_max, db_engine)
         json={"bot_token": "token-b", "webhook_secret": "secret-b"},
         headers=headers_b,
     )
-    fake_max.me_result = {"id": "max-bot-a"}
+    fake_max.me_result = {"user_id": "max-bot-a"}
     await client.put(
         "/settings/max",
         json={"bot_token": "token-a", "webhook_secret": "secret-a"},

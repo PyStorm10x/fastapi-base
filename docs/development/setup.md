@@ -53,8 +53,9 @@ cp .env.example .env
 | `GIGACHAT_SCOPE` | `GIGACHAT_API_PERS` | |
 | `STT_PROVIDER` | `stub` | `gigaam` / `salutespeech` / `stub` |
 | `SALUTE_API_KEY` | пусто | опционально |
-| `MAX_API_BASE_URL` | `https://botapi.max.ru` | |
+| `MAX_API_BASE_URL` | `https://platform-api2.max.ru` | актуальный домен MAX Bot API |
 | `MAX_WEBHOOK_BASE_URL` | `https://your-domain.example` | для локальной проверки webhook не обязателен |
+| `MAX_CA_BUNDLE` | `certs/russian_trusted_root_ca.pem` | корень НУЦ Минцифры (нужен для TLS `platform-api2.max.ru`) |
 | `LOG_LEVEL` | `INFO` | |
 
 Сгенерировать ключи:
@@ -114,7 +115,11 @@ curl http://localhost:8000/health
 
 1. `POST /auth/register` → `POST /auth/login` → получить `access_token`.
 2. `PUT /settings/max` с `bot_token` и `webhook_secret` (нужен реальный бот
-   MAX — вызовет `getMe` и `set_webhook`).
+   MAX — вызовет `GET /me` и `POST /subscriptions`). Токен берётся на
+   `https://business.max.ru/self` → «Чат-боты» → «⋮» → «Настройки»;
+   `webhook_secret` придумайте сами (5–256 символов `[A-Za-z0-9_-]`).
+   В `.env` токен и секрет не хранятся: они вводятся через API портала и
+   шифруются Fernet в `max_bots`.
 3. Отправить голосовое боту в MAX → задача появится в `GET /tasks` и в
    портале `/portal/tasks`.
 

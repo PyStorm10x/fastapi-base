@@ -99,17 +99,20 @@ def _extract_media(
 
 
 def _extract_document_filename(
+    attachment: dict[str, Any],
     payload: dict[str, Any],
 ) -> str | None:
     """Имя файла документа.
 
-    В MAX docs payload filename не описан — берём первое непустое из
-    возможных полей; иначе None.
+    В актуальном MAX FileAttachment.filename лежит на уровне вложения
+    (рядом с payload), а не внутри payload. Payload оставлен как
+    fallback для старых update и тестов.
     """
-    for key in ("filename", "name", "title"):
-        value = payload.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
+    for source in (attachment, payload):
+        for key in ("filename", "name", "title"):
+            value = source.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
     return None
 
 
@@ -154,6 +157,21 @@ async def max_webhook(
         logger.info("webhook user_id=%s stage=ignored reason=update_type", user_id)
         return {"ok": True}
 
+    return await handle_message_created(request, session, user_id, payload)
+
+
+async def handle_message_created(
+    request: Request,
+    session: AsyncSession,
+    user_id: int,
+    payload: dict,
+) -> dict[str, bool]:
+    """Общая обработка message_created (личный и общий бот).
+
+    Пользователь портала уже определён вызывающей стороной (из URL или
+    по MAX user_id), здесь только разбор вложения/текста, идемпотентность
+    и постановка в ARQ.
+    """
     message = payload.get("message") or {}
     body = message.get("body") or {}
     max_message_id = body.get("mid")
@@ -170,10 +188,12 @@ async def max_webhook(
     attachment = _extract_media(body)
     attachment_payload = (attachment or {}).get("payload") or {}
 
-    # В MAX API вложения содержат payload {url, token}, без size.
-    # Если size всё же передан — проверяем лимит сразу; иначе лимит
-    # проверит воркер при скачивании.
-    file_size = attachment_payload.get("size")
+    # В MAX FileAttachment.size лежит на уровне вложения, в payload
+    # его нет. Проверяем оба места (payload — fallback для старых
+    # update). Если size не передан — лимит проверит воркер.
+    file_size = (attachment or {}).get("size")
+    if not isinstance(file_size, int):
+        file_size = attachment_payload.get("size")
     if isinstance(file_size, int):
         size_limit = (
             MAX_DOCUMENT_SIZE_BYTES
@@ -198,7 +218,10 @@ async def max_webhook(
             "file": "document",
         }[attachment.get("type")]
         # file_id в нашей схеме = token вложения MAX (постоянный ID медиа).
-        file_id = attachment_payload.get("token") or attachment_payload.get("url")
+        # Медиа скачивается по payload.url — это подписанная ссылка MAX.
+        raw_url = attachment_payload.get("url")
+        file_url = raw_url if isinstance(raw_url, str) and raw_url else None
+        file_id = attachment_payload.get("token") or file_url
         if not file_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -206,7 +229,9 @@ async def max_webhook(
             )
         original_filename: str | None = None
         if message_type == "document":
-            original_filename = _extract_document_filename(attachment_payload)
+            original_filename = _extract_document_filename(
+                attachment, attachment_payload
+            )
             if _document_extension_unsupported(original_filename):
                 logger.info(
                     "webhook user_id=%s mid=%s stage=ignored "
@@ -241,6 +266,7 @@ async def max_webhook(
             )
         message_type = "text"
         file_id = None
+        file_url = None
         original_filename = None
 
     recipient = message.get("recipient") or {}
@@ -264,6 +290,7 @@ async def max_webhook(
             max_message_id=max_message_id,
             message_type=message_type,
             file_id=str(file_id) if file_id is not None else None,
+            file_url=file_url,
             text_content=text_content,
             original_filename=original_filename,
             chat_id=chat_id_str,

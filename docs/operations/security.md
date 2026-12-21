@@ -22,7 +22,28 @@ Encrypt). Секреты и транскрипты не логируются. И
 | `GIGACHAT_SCOPE` | scope GigaChat | `GIGACHAT_API_PERS` |
 | `SALUTE_API_KEY` | ключ SaluteSpeech (опционально) | из кабинета SaluteSpeech |
 | `POSTGRES_PASSWORD` | пароль Postgres в `deploy/docker-compose.yml` | надёжный пароль |
+| `MAX_API_BASE_URL` | базовый URL MAX Bot API | `https://platform-api2.max.ru` |
 | `MAX_WEBHOOK_BASE_URL` | публичный HTTPS-адрес | `https://<DOMAIN>` |
+| `MAX_CA_BUNDLE` | корень НУЦ Минцифры для TLS `platform-api2.max.ru` | `certs/russian_trusted_root_ca.pem` |
+| `MAX_BOT_TOKEN` | токен общего MAX-бота (секрет; пусто — общий бот выключен) | из business.max.ru |
+| `MAX_WEBHOOK_SECRET` | секрет webhook общего бота (5–256 `[A-Za-z0-9_-]`) | `secrets.token_urlsafe(32)` |
+| `PORTAL_LINK_EXPIRE_MINUTES` | срок жизни ссылки-входа из бота на портал | `10080` |
+
+Два режима MAX-бота:
+
+- **Общий бот** (`MAX_BOT_TOKEN` + `MAX_WEBHOOK_SECRET` в `.env`): один бот на
+  всё приложение, webhook `POST /webhooks/max`, секрет сверяется через
+  `hmac.compare_digest`. Аккаунты создаются в чате по MAX `user_id`; токен и
+  секрет хранятся только в env (не в БД, не в логах).
+- **Свой бот у пользователя** (`PUT /settings/max`): токен и webhook-секрет
+  вводятся пользователем и лежат в БД зашифрованными Fernet (`max_bots`).
+  Не дублируйте их в env-файлах.
+
+Ссылка-вход из бота — JWT с `purpose="portal_link"` (отдельно от
+`access_token`): `get_current_user` отклоняет токены с `purpose`, поэтому
+ссылка не работает как Bearer для API и обменивается на access-токен только
+через `POST /auth/portal-link`. Токен ссылки не логируется, страница
+`/portal/enter` убирает его из адресной строки (`history.replaceState`).
 
 Что где:
 

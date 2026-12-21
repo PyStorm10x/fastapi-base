@@ -21,7 +21,9 @@ Docker Hub (`voice-task`) → SSH-деплой на сервер (`git pull`,
 | Traefik | Уже запущенный Traefik с entrypoint `websecure` и certresolver `letsencrypt`, подключённый к сети `web` (или другой — тогда задайте `TRAEFIK_NETWORK`) |
 | Домен | A-запись на IP VPS; `DOMAIN` в `deploy/.env` |
 | Секреты | `JWT_SECRET` (≥32 случайных символа), `FERNET_KEY` (валидный ключ Fernet), `GIGACHAT_CREDENTIALS` (base64 `client_id:client_secret`) |
-| `MAX_WEBHOOK_BASE_URL` | `https://<DOMAIN>` — MAX требует публичный HTTPS |
+| `MAX_API_BASE_URL` | `https://platform-api2.max.ru` — актуальный домен MAX Bot API |
+| `MAX_WEBHOOK_BASE_URL` | `https://<DOMAIN>` — MAX требует публичный HTTPS на порту 443 |
+| `MAX_CA_BUNDLE` | `certs/russian_trusted_root_ca.pem` — корень НУЦ Минцифры для TLS MAX (файл в репозитории) |
 | `SALUTE_API_KEY` | опционально (для fallback STT) |
 | `STT_PROVIDER` | `gigaam` / `salutespeech` / `stub` |
 | GitHub Secrets | `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `HOST`, `USER`, `SSH_KEY`, `TELEGRAM_TO`, `TELEGRAM_TOKEN` |
@@ -93,8 +95,12 @@ GIGACHAT_CREDENTIALS=<base64 client_id:client_secret>
 GIGACHAT_SCOPE=GIGACHAT_API_PERS
 STT_PROVIDER=gigaam            # или salutespeech / stub
 SALUTE_API_KEY=                # опционально
-MAX_API_BASE_URL=https://botapi.max.ru
+MAX_API_BASE_URL=https://platform-api2.max.ru
 MAX_WEBHOOK_BASE_URL=https://<DOMAIN>
+MAX_CA_BUNDLE=certs/russian_trusted_root_ca.pem
+MAX_BOT_TOKEN=<токен общего бота>
+MAX_WEBHOOK_SECRET=<секрет webhook, 5–256 [A-Za-z0-9_-]>
+PORTAL_LINK_EXPIRE_MINUTES=10080
 LOG_LEVEL=INFO
 POSTGRES_USER=app
 POSTGRES_PASSWORD=<надёжный пароль>
@@ -103,6 +109,20 @@ POSTGRES_DB=app
 
 `DB_URL` и `REDIS_URL` в `deploy/docker-compose.yml` переопределяются на
 хосты `postgres` и `redis` автоматически.
+
+`MAX_BOT_TOKEN` и `MAX_WEBHOOK_SECRET` включают **общий бот портала**
+(демо/портфолио): один бот на всё приложение, пользователь пишет `/start` —
+аккаунт создаётся по MAX `user_id`, бот присылает логин/пароль и кнопку
+«Открыть портал». При старте приложение само вызывает `POST /subscriptions`
+на `https://<DOMAIN>/webhooks/max` (события `message_created`, `bot_started`,
+`message_callback`) и `PATCH /me/commands` (меню команд). Токен берётся на
+`https://business.max.ru/self` → «Чат-боты» → «⋮» → «Настройки»; секрет
+придумайте сами — 5–256 символов `[A-Za-z0-9_-]`. Оставьте оба пустыми,
+если нужен только режим «свой бот у пользователя» (`PUT /settings/max`,
+шифрование Fernet в `max_bots`). Сертификат
+`certs/russian_trusted_root_ca.pem` уже в репозитории и попадает в образ;
+без него TLS-запросы к `platform-api2.max.ru` падают с
+`CERTIFICATE_VERIFY_FAILED` (сертификат MAX выпущен НУЦ Минцифры).
 
 Генерация ключей:
 
@@ -206,10 +226,14 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --no-bu
 5. **Регистрация через браузер:** открыть `https://<DOMAIN>/register`,
    зарегистрироваться, войти на `/login` → попадёте на `/portal/tasks`.
 
-6. **Настройка MAX-бота:** в настройках портала (или через API
-   `PUT /settings/max`) указать `bot_token` и `webhook_secret`. Бэкенд
-   вызовет `getMe`, зарегистрирует webhook
-   `https://<DOMAIN>/webhooks/max/{user_id}` и сохранит настройки.
+6. **Настройка MAX-бота:** получить токен бота на
+   `https://business.max.ru/self` → «Чат-боты» → «⋮» → «Настройки» (нужен
+   верифицированный профиль ИП/юрлица/самозанятого — резидента РФ), затем
+   через `PUT /settings/max` указать `bot_token` и `webhook_secret`.
+   Бэкенд вызовет `GET /me`, зарегистрирует webhook
+   `https://<DOMAIN>/webhooks/max/{user_id}` (`POST /subscriptions`) и
+   сохранит настройки. Проверка токена:
+   `curl -H "Authorization: <токен>" https://platform-api2.max.ru/me`.
 
 7. **Голосовое в MAX → задача:** отправить боту голосовое в MAX; в портале
    задача должна появиться (или в `GET /tasks`).

@@ -28,6 +28,12 @@ async def register_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(request, "register.html")
 
 
+@router.get("/portal/enter", response_class=HTMLResponse)
+async def portal_enter_page(request: Request) -> HTMLResponse:
+    """Страница входа по ссылке из MAX-бота (/portal/enter?token=...)."""
+    return templates.TemplateResponse(request, "portal_enter.html")
+
+
 @router.get("/portal/tasks", response_class=HTMLResponse)
 async def tasks_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(request, "tasks.html")

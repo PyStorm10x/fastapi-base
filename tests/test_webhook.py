@@ -65,6 +65,7 @@ def _attachment_update(
     mid: str,
     attachment_type: str,
     payload: dict,
+    **attachment_fields,
 ) -> dict:
     return {
         "update_type": "message_created",
@@ -80,7 +81,13 @@ def _attachment_update(
                 "mid": mid,
                 "seq": 1,
                 "text": None,
-                "attachments": [{"type": attachment_type, "payload": payload}],
+                "attachments": [
+                    {
+                        "type": attachment_type,
+                        "payload": payload,
+                        **attachment_fields,
+                    }
+                ],
             },
         },
     }
@@ -187,6 +194,7 @@ async def test_valid_voice_creates_message_and_enqueues(client, bot_user, pool):
         assert voice is not None
         assert voice.max_message_id == "msg-1"
         assert voice.file_id == "tok-1"
+        assert voice.file_url == "https://files.max/1"
         assert voice.user_id == 1
         assert voice.transcript is None
 
@@ -315,6 +323,7 @@ async def test_image_message_accepted(client, bot_user, pool):
         assert voice is not None
         assert voice.message_type == "image"
         assert voice.file_id == "tok-image"
+        assert voice.file_url == "https://files.max/i.png"
 
     assert len(pool.jobs) == 1
 
@@ -447,6 +456,49 @@ async def test_document_within_20mb_accepted(client, bot_user, pool):
     )
     assert response.status_code == 200
     assert len(pool.jobs) == 1
+
+
+async def test_real_max_document_shape(client, bot_user, pool):
+    """В актуальном MAX filename и size лежат на уровне вложения."""
+    response = await client.post(
+        "/webhooks/max/1",
+        json=_attachment_update(
+            "msg-real-doc",
+            "file",
+            {"token": "tok-real", "url": "https://cdn.max.ru/f/1"},
+            filename="report.pdf",
+            size=1024,
+        ),
+        headers=_headers("hook-secret"),
+    )
+    assert response.status_code == 200
+
+    async with bot_user["factory"]() as session:
+        voice = await session.scalar(
+            select(VoiceMessage).where(VoiceMessage.max_message_id == "msg-real-doc")
+        )
+        assert voice is not None
+        assert voice.message_type == "document"
+        assert voice.original_filename == "report.pdf"
+        assert voice.file_url == "https://cdn.max.ru/f/1"
+
+    assert len(pool.jobs) == 1
+
+
+async def test_real_max_large_document_ignored(client, bot_user, pool):
+    response = await client.post(
+        "/webhooks/max/1",
+        json=_attachment_update(
+            "msg-real-big",
+            "file",
+            {"token": "tok-real-big", "url": "https://cdn.max.ru/f/2"},
+            filename="big.pdf",
+            size=21 * 1024 * 1024,
+        ),
+        headers=_headers("hook-secret"),
+    )
+    assert response.status_code == 200
+    assert pool.jobs == []
 
 
 async def test_attachment_without_file_id_returns_400(client, bot_user, pool):

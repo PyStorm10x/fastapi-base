@@ -1,20 +1,19 @@
 import asyncio
 from logging.config import fileConfig
 
+from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-from alembic import context
-from config import settings
-from shared import Base
-
 # Модели должны быть импортированы до чтения Base.metadata, иначе
 # autogenerate/check видят пустую схему и предлагают удалить все таблицы.
-import max_integration.models  # noqa: E402,F401
-import settings_app.models  # noqa: E402,F401
-import tasks_app.models  # noqa: E402,F401
-import users_app.models  # noqa: E402,F401
+import max_integration.models  # noqa: F401
+import settings_app.models  # noqa: F401
+import tasks_app.models  # noqa: F401
+import users_app.models  # noqa: F401
+from config import settings
+from shared import Base
 
 config = context.config
 
