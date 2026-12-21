@@ -1,4 +1,5 @@
 import asyncio
+import base64
 
 import httpx
 import pytest
@@ -208,6 +209,16 @@ def _pytesseract_available() -> bool:
         return False
 
 
+# Минимальный валидный PNG 1x1: Image.open() читает настоящий файл, а
+# распознавание подменяется моком pytesseract. Без валидного изображения
+# PIL падает с UnidentifiedImageError (в CI pytesseract установлен, и
+# skipif не срабатывает).
+_PNG_1X1 = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+    "YPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+)
+
+
 @pytest.mark.skipif(not _pytesseract_available(), reason="pytesseract not installed")
 def test_tesseract_provider_mock():
     """TesseractProvider с моком pytesseract."""
@@ -219,5 +230,5 @@ def test_tesseract_provider_mock():
 
     with patch.dict(sys.modules, {"pytesseract": mock_pytesseract}):
         provider = TesseractProvider()
-        text = asyncio.run(provider.extract_text(b"fake-image", "image/jpeg"))
+        text = asyncio.run(provider.extract_text(_PNG_1X1, "image/png"))
         assert text == "OCR текст"
