@@ -4,11 +4,13 @@ from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_async_session
-from services.motivation import build_stimul_text, collect_user_stats
+from services.llm import LLMClient, get_llm_client
+from services.motivation import generate_advice, generate_stimul
 from tasks_app import services
 from tasks_app.dependencies import get_task_or_404
 from tasks_app.models import Task, TaskStatus
 from tasks_app.schemas import (
+    AdviceRead,
     StimulRead,
     TaskCreate,
     TaskList,
@@ -23,6 +25,7 @@ router = APIRouter(prefix="/tasks", tags=["tasks"])
 
 SessionDep = Annotated[AsyncSession, Depends(get_async_session)]
 CurrentUserDep = Annotated[User, Depends(get_current_user)]
+LLMDep = Annotated[LLMClient, Depends(get_llm_client)]
 
 
 @router.get("", response_model=TaskList)
@@ -65,12 +68,20 @@ async def create_task(
 async def get_stimul(
     current_user: CurrentUserDep,
     session: SessionDep,
+    llm: LLMDep,
 ) -> StimulRead:
-    """«Дать пинка»: мотивационный разбор задач и финансов."""
-    stats = await collect_user_stats(session, current_user.id)
-    return StimulRead(
-        text=build_stimul_text(stats, current_user.display_name),
-    )
+    """«Дать пинка»: дворецкий отчитывает принца (LLM + fallback)."""
+    return StimulRead(text=await generate_stimul(session, current_user, llm))
+
+
+@router.get("/advice", response_model=AdviceRead)
+async def get_advice(
+    current_user: CurrentUserDep,
+    session: SessionDep,
+    llm: LLMDep,
+) -> AdviceRead:
+    """«Дать совет»: разбор планов и финансов от коуча-тренера (LLM)."""
+    return AdviceRead(text=await generate_advice(session, current_user, llm))
 
 
 @router.get("/{task_id}", response_model=TaskRead)

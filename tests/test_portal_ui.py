@@ -9,10 +9,14 @@ async def test_portal_page_served(client):
     assert "/static/js/portal.js" in html
     assert 'id="view"' in html
     assert 'id="task-dialog"' in html
+    assert 'id="stimul-dialog"' in html
+    assert 'id="advice-dialog"' in html
     assert 'data-tab="overview"' in html
     assert 'data-tab="tasks"' in html
     assert 'data-tab="finance"' in html
     assert 'data-tab="settings"' in html
+    # По умолчанию — дневная тема.
+    assert 'stored === "dark" ? "dark" : "light"' in html
 
 
 async def test_legacy_portal_tasks_page_served(client):
@@ -31,6 +35,9 @@ async def test_static_assets_served(client):
     assert js.status_code == 200
     assert "javascript" in js.headers["content-type"]
     assert "/tasks?limit=200" in js.text
+    assert "/tasks/advice" in js.text
+    assert "Дать совет" in js.text
+    assert "kv-wide" in js.text
 
     auth_js = await client.get("/static/js/auth.js")
     assert auth_js.status_code == 200
@@ -58,3 +65,5 @@ async def test_portal_enter_has_loading_and_error_states(client):
     assert "/auth/portal-link" in html
     assert 'id="enter-loading"' in html
     assert 'id="enter-error"' in html
+    # Вход по ссылке из чата открывает вкладку «Задачи».
+    assert '"/portal#tasks"' in html

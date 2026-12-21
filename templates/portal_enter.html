@@ -63,7 +63,8 @@
       }
       var data = await resp.json();
       localStorage.setItem("access_token", data.access_token);
-      window.location.href = "/portal";
+      // Из чата «Открыть портал» сразу ведёт на вкладку «Задачи».
+      window.location.href = "/portal#tasks";
     } catch (err) {
       fail("Нет связи с сервером. Проверьте подключение и попробуйте ещё раз.");
     }

@@ -25,7 +25,8 @@ from max_integration.client import (
     get_max_client,
 )
 from max_integration.webhook import handle_message_created
-from services.motivation import build_stimul_text, collect_user_stats
+from services.llm import LLMClient, get_llm_client
+from services.motivation import generate_advice, generate_stimul
 from users_app import repository
 from users_app.models import User
 
@@ -40,6 +41,7 @@ BOT_COMMANDS = [
     {"name": "portal", "description": "Перейти на портал"},
     {"name": "account", "description": "Мой логин и вход"},
     {"name": "stimul", "description": "Дать пинка: разбор задач и финансов"},
+    {"name": "advice", "description": "Дать совет: разбор планов и финансов"},
     {"name": "reset_password", "description": "Сбросить пароль"},
     {"name": "delete", "description": "Удалить аккаунт"},
     {"name": "help", "description": "Что умеет бот"},
@@ -52,6 +54,7 @@ HELP_TEXT = (
     "• /portal — открыть портал (вход по ссылке, без пароля).\n"
     "• /account — логин и ссылка для входа.\n"
     "• /stimul — дать пинка: разбор задач и финансов.\n"
+    "• /advice — дать совет: разбор планов и финансов от коуча.\n"
     "• /reset_password — новый пароль.\n"
     "• /delete — удалить аккаунт и все данные."
 )
@@ -106,6 +109,9 @@ def main_menu(portal_url: str | None = None) -> list[list[dict]]:
         ],
         [
             {"type": "callback", "text": "Дать пинка", "payload": "stimul"},
+            {"type": "callback", "text": "Дать совет", "payload": "advice"},
+        ],
+        [
             {"type": "callback", "text": "Помощь", "payload": "help"},
         ],
     ]
@@ -299,9 +305,20 @@ async def _send_stimul(
     max_client: MaxClient,
     user: User,
     chat_id: str | None,
+    llm: LLMClient | None = None,
 ) -> None:
-    stats = await collect_user_stats(session, user.id)
-    text = build_stimul_text(stats, user.display_name)
+    text = await generate_stimul(session, user, llm)
+    await _send(max_client, chat_id, text)
+
+
+async def _send_advice(
+    session: AsyncSession,
+    max_client: MaxClient,
+    user: User,
+    chat_id: str | None,
+    llm: LLMClient | None = None,
+) -> None:
+    text = await generate_advice(session, user, llm)
     await _send(max_client, chat_id, text)
 
 
@@ -312,6 +329,7 @@ async def _handle_command(
     max_user_id: str,
     chat_id: str | None,
     display_name: str | None = None,
+    llm: LLMClient | None = None,
 ) -> None:
     if command == "/start":
         await _send_start(session, max_client, max_user_id, chat_id, display_name)
@@ -329,7 +347,9 @@ async def _handle_command(
     if command == "/portal":
         await _send_portal(max_client, user, chat_id)
     elif command == "/stimul":
-        await _send_stimul(session, max_client, user, chat_id)
+        await _send_stimul(session, max_client, user, chat_id, llm)
+    elif command == "/advice":
+        await _send_advice(session, max_client, user, chat_id, llm)
     elif command == "/account":
         link = build_portal_link(user.id)
         await _send(
@@ -360,6 +380,7 @@ async def _handle_message(
     session: AsyncSession,
     max_client: MaxClient,
     payload: dict,
+    llm: LLMClient | None = None,
 ) -> None:
     message = payload.get("message") or {}
     recipient = message.get("recipient") or {}
@@ -388,6 +409,7 @@ async def _handle_message(
             max_user_id,
             chat_id,
             display_name,
+            llm,
         )
         return
 
@@ -403,6 +425,7 @@ async def _handle_callback(
     session: AsyncSession,
     max_client: MaxClient,
     payload: dict,
+    llm: LLMClient | None = None,
 ) -> None:
     callback = payload.get("callback") or {}
     callback_id = callback.get("callback_id")
@@ -450,7 +473,9 @@ async def _handle_callback(
     elif callback_payload == "portal":
         await _send_portal(max_client, user, chat_id)
     elif callback_payload == "stimul":
-        await _send_stimul(session, max_client, user, chat_id)
+        await _send_stimul(session, max_client, user, chat_id, llm)
+    elif callback_payload == "advice":
+        await _send_advice(session, max_client, user, chat_id, llm)
     elif callback_payload == "reset_password":
         password = await accounts.reset_password(session, user)
         await _send(max_client, chat_id, _reset_password_text(password))
@@ -463,6 +488,7 @@ async def global_max_webhook(
     request: Request,
     session: Annotated[AsyncSession, Depends(get_async_session)],
     max_client: Annotated[MaxClient, Depends(get_max_client)],
+    llm: Annotated[LLMClient, Depends(get_llm_client)],
     _: Annotated[None, Depends(verify_global_secret)],
 ) -> dict[str, bool]:
     try:
@@ -496,11 +522,11 @@ async def global_max_webhook(
         return {"ok": True}
 
     if update_type == "message_callback":
-        await _handle_callback(session, max_client, payload)
+        await _handle_callback(session, max_client, payload, llm)
         return {"ok": True}
 
     if update_type == "message_created":
-        await _handle_message(request, session, max_client, payload)
+        await _handle_message(request, session, max_client, payload, llm)
         return {"ok": True}
 
     logger.info("bot stage=ignored reason=update_type update_type=%s", update_type)

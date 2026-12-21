@@ -117,19 +117,19 @@ await worker.process_voice(ctx, 1)
 - `tests/test_tasks.py:166–179`: напрямую `ConnectionManager` с
   `_FakeWebSocket` — проверка изоляции между пользователями.
 
-## Покрытие: 249 тестов по группам
+## Покрытие: 259 тестов по группам
 
 | Файл | Кол-во | Что покрыто |
 |---|---|---|
 | `tests/test_auth.py` | 7 | Регистрация 201/409, логин 200/401, `/auth/me` 200/401 (без токена, битый токен) |
 | `tests/test_settings.py` | 8 | `PUT /settings/max` (валидация, 400, 503, повторный PUT, изоляция пользователей), `GET` скрывает секреты, `encrypt/decrypt` roundtrip |
 | `tests/test_tasks.py` | 6 | CRUD задач, изоляция (чтение/изменение), физическое удаление (404 после DELETE), WS `task_created`, изоляция WS |
-| `tests/test_stimul.py` | 5 | `GET /tasks/stimul` (401 без токена, пустой аккаунт, задачи + финансы), `build_stimul_text` (положительный баланс, много открытых задач) |
+| `tests/test_stimul.py` | 13 | `GET /tasks/stimul` (401, пустой аккаунт, задачи + финансы, LLM-промпт дворецкого с ограничением 3 абзацев, fallback при ошибке LLM), `GET /tasks/advice` (401, пустой аккаунт, задачи + финансы, LLM-промпт коуча), `build_stimul_text`/`build_advice_text` |
 | `tests/test_webhook.py` | 11 | 403 (нет/неверный секрет, неактивный бот), 404 (нет бота), 400 (невалидный JSON), валидный голос → запись + `enqueue_job`, дубликат → одна `voice_messages`, 503 при `arq_pool=None` + повтор, лимит 10 МБ, игнор текста и чужого `update_type` |
-| `tests/test_stt_llm.py` | 11 | Stub детерминирован, `is_retryable`, `FallbackProvider`, `process_voice` (создание задачи и ответ), идемпотентность, `STTUnavailable`, LLM 5xx ×3 → `failed`, `LLMInvalidResponse` → повтор и успех, секреты не в логах, `MaxClient` использует `Authorization` и не `access_token`, сквозной дубль webhook+воркер |
+| `tests/test_stt_llm.py` | 12 | Stub детерминирован, `is_retryable`, `FallbackProvider`, `process_voice` (создание задачи и ответ), идемпотентность, `STTUnavailable`, LLM 5xx ×3 → `failed`, `LLMInvalidResponse` → повтор и успех, `GigaChatClient.generate` (промпты + temperature), секреты не в логах, `MaxClient` использует `Authorization` и не `access_token`, сквозной дубль webhook+воркер |
 | `tests/test_worker_events.py` | 6 | `PUBLISH → subscriber → publish_local`, subscriber переживает ошибку Redis, дубликат webhook с существующей задачей не ставит в очередь, Redis недоступен в webhook → всё равно enqueue, graceful shutdown без ошибок, `JsonFormatter` + `request_id` |
-| `tests/test_bot_accounts.py` | 18 | Общий MAX-бот: проверка секрета (403/404), `bot_started`/`/start` → аккаунт + логин/пароль + кнопка-ссылка + `display_name` из MAX, повторный `/start` без дубля, вход по логину/паролю, `POST /auth/portal-link` и запрет ссылки как Bearer, `/portal/enter`, `/delete` с подтверждением и каскадным удалением, `/reset_password`, `/stimul` и callback `stimul`, текст без регистрации, голосовое → `enqueue_job`, ошибка отправки не роняет webhook, групповой чат игнорируется, `setup_global_bot` (webhook + меню с `stimul`), выбор общего токена в воркере |
-| `tests/test_portal_ui.py` | 5 | Страницы `/portal`, `/portal/tasks`, `/login`, `/register`, `/portal/enter`; статика `/static/css/app.css`, `/static/js/portal.js`, `/static/js/auth.js` |
+| `tests/test_bot_accounts.py` | 19 | Общий MAX-бот: проверка секрета (403/404), `bot_started`/`/start` → аккаунт + логин/пароль + кнопка-ссылка + `display_name` из MAX, повторный `/start` без дубля, вход по логину/паролю, `POST /auth/portal-link` и запрет ссылки как Bearer, `/portal/enter`, `/delete` с подтверждением и каскадным удалением, `/reset_password`, `/stimul` и callback `stimul`, текст без регистрации, голосовое → `enqueue_job`, ошибка отправки не роняет webhook, групповой чат игнорируется, `setup_global_bot` (webhook + меню с `stimul`), выбор общего токена в воркере |
+| `tests/test_portal_ui.py` | 5 | Страницы `/portal`, `/portal/tasks`, `/login`, `/register`, `/portal/enter` (редирект на `/portal#tasks`); статика `/static/css/app.css`, `/static/js/portal.js`, `/static/js/auth.js`; диалог «Дать совет» и дневная тема по умолчанию |
 | `tests/conftest.py` | — | Фикстуры (`test_fernet_key` — не тест, а autouse-фикстура) |
 
 ## Как добавить новый тест

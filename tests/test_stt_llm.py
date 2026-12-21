@@ -340,6 +340,33 @@ async def test_gigachat_extract_extra_field_raises():
         await http.aclose()
 
 
+async def test_gigachat_generate_sends_prompts_and_temperature():
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth"):
+            return httpx.Response(200, json={"access_token": "tok"})
+        captured.append(request)
+        return httpx.Response(
+            200,
+            json={"messages": [{"role": "assistant", "content": [{"text": "Готово"}]}]},
+        )
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    client = GigaChatClient(http_client=http, credentials="c")
+    try:
+        text = await client.generate("Система", "Пользователь", temperature=0.95)
+    finally:
+        await http.aclose()
+
+    assert text == "Готово"
+    body = json.loads(captured[0].content)
+    assert body["messages"][0]["content"][0]["text"] == "Система"
+    assert body["messages"][1]["content"][0]["text"] == "Пользователь"
+    assert body["model_options"]["temperature"] == 0.95
+    assert "response_format" not in body["model_options"]
+
+
 async def test_max_client_uses_authorization_header():
     captured: list[httpx.Request] = []
 

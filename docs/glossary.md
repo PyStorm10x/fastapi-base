@@ -50,7 +50,8 @@
 | **voice_message_id** | Внешний ключ задачи (`tasks.voice_message_id`) на запись `voice_messages` с ограничением UNIQUE — дубликат обработки не создаёт вторую задачу. |
 | **Мультитенантность** | Изоляция данных разных пользователей в одном приложении. В проекте: общий MAX-бот (`users.max_user_id` UNIQUE) или свой бот у пользователя (`max_bots.user_id` UNIQUE); все запросы фильтруются по `user_id` из JWT. См. [ADR-0005](adr/0005-multitenancy-one-bot-per-user.md), [guides/how-multitenancy-works.md](guides/how-multitenancy-works.md). |
 | **Физическое удаление** | `DELETE /tasks/{id}` удаляет задачу из БД без архива и публикует WS-событие `task_deleted` (`{"id": ...}`). `TaskStatus.cancelled` остаётся в enum только для старых записей. См. [ADR-0015](adr/0015-soft-delete-tasks.md). |
-| **«Дать пинка» (`/stimul`)** | Мотивационный разбор задач и финансов без LLM: `services/motivation.py` (`collect_user_stats`, `build_stimul_text`), эндпоинт `GET /tasks/stimul`, команда `/stimul` и callback `stimul` в боте, кнопка в портале. |
+| **«Дать пинка» (`/stimul`)** | Художественный разбор задач и финансов от дворецкого: LLM (`LLMClient.generate`, temperature 0.95) + fallback `build_stimul_text`; 1–3 абзаца. `services/motivation.py` (`collect_user_stats`, `generate_stimul`), эндпоинт `GET /tasks/stimul`, команда `/stimul` и callback `stimul` в боте, кнопка в портале. |
+| **«Дать совет» (`/advice`)** | Разбор планов и финансов от личного коуча-тренера: LLM (`LLMClient.generate`, temperature 0.7) + fallback `build_advice_text`; эндпоинт `GET /tasks/advice`, команда `/advice` и callback `advice` в боте, кнопка рядом с «Дать пинка» в портале. |
 | **display_name** | Имя пользователя из профиля MAX (`first_name` + `last_name`), хранится в `users.display_name`, отдаётся в `UserRead`; портал показывает его вместо ID. |
 
 ## Интеграции

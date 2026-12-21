@@ -1,13 +1,38 @@
-"""Тесты «Дать пинка»: API /tasks/stimul и генератор текста."""
+"""Тесты «Дать пинка» и «Дать совет»: API, LLM-промпты и fallback."""
 
 from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from services.motivation import UserStats, build_stimul_text
+from main import app
+from services.llm import LLMError, get_llm_client
+from services.motivation import (
+    UserStats,
+    build_advice_text,
+    build_stimul_text,
+)
 from tasks_app.models import Task
 from users_app.models import User
+
+
+class FakeGeneratingLLM:
+    def __init__(self, text: str = "", error: Exception | None = None) -> None:
+        self.text = text
+        self.error = error
+        self.prompts: list[tuple[str, str, float]] = []
+
+    async def generate(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        temperature: float = 0.9,
+    ) -> str:
+        self.prompts.append((system_prompt, user_prompt, temperature))
+        if self.error is not None:
+            raise self.error
+        return self.text
 
 
 async def _auth_headers(client, email: str) -> dict[str, str]:
@@ -80,7 +105,7 @@ async def test_stimul_uses_tasks_and_finance(client, db_engine):
     response = await client.get("/tasks/stimul", headers=headers)
     assert response.status_code == 200
     text = response.json()["text"]
-    assert "Просроченное" in text
+    assert "просрочено" in text
     assert "Сдать отчёт" in text
     assert "в минусе" in text
     assert "3 500 ₽" in text
@@ -111,4 +136,140 @@ def test_build_stimul_text_many_open_tasks():
     )
     text = build_stimul_text(stats)
     assert "Открытых задач — 6" in text
-    assert "разгреби хотя бы три" in text
+    assert "закрыть хотя бы три" in text
+
+
+def test_build_stimul_text_has_max_three_paragraphs():
+    text = build_stimul_text(UserStats(total=1, open=1))
+    paragraphs = [p for p in text.split("\n\n") if p.strip()]
+    assert len(paragraphs) == 3
+
+
+def test_build_advice_text_empty_account():
+    text = build_advice_text(UserStats(), "Иван")
+    assert "Иван" in text
+    assert "3–5 конкретных дел" in text
+    assert "Начните фиксировать" in text
+
+
+async def test_advice_requires_auth(client):
+    response = await client.get("/tasks/advice")
+    assert response.status_code == 401
+
+
+async def test_advice_empty_account(client):
+    headers = await _auth_headers(client, "advice-empty@example.com")
+    response = await client.get("/tasks/advice", headers=headers)
+    assert response.status_code == 200
+    text = response.json()["text"]
+    assert "точка старта" in text
+    assert "3–5 конкретных дел" in text
+    assert "Финансы" in text
+
+
+async def test_advice_uses_tasks_and_finance(client, db_engine):
+    headers = await _auth_headers(client, "advice-data@example.com")
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with factory() as session:
+        user = await session.scalar(
+            select(User).where(User.email == "advice-data@example.com")
+        )
+        session.add_all(
+            [
+                Task(
+                    user_id=user.id,
+                    title="Сдать отчёт",
+                    status="open",
+                    source="text",
+                    due_at=datetime(2020, 1, 1, tzinfo=UTC),
+                ),
+                Task(
+                    user_id=user.id,
+                    title="Расход: 3500 RUB",
+                    status="open",
+                    source="text",
+                    template_type="finance",
+                    extracted_data={
+                        "items": [
+                            {
+                                "entry_type": "expense",
+                                "amount": 3500,
+                                "currency": "RUB",
+                            }
+                        ]
+                    },
+                ),
+            ]
+        )
+        await session.commit()
+
+    response = await client.get("/tasks/advice", headers=headers)
+    assert response.status_code == 200
+    text = response.json()["text"]
+    assert "просрочку" in text
+    assert "Баланс отрицательный" in text
+    assert "3 500 ₽" in text
+
+
+async def test_stimul_uses_llm_butler_prompt_and_limits_paragraphs(client, db_engine):
+    headers = await _auth_headers(client, "stimul-llm@example.com")
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with factory() as session:
+        user = await session.scalar(
+            select(User).where(User.email == "stimul-llm@example.com")
+        )
+        user.display_name = "Станислав"
+        await session.commit()
+
+    fake = FakeGeneratingLLM(
+        "Первый абзац.\n\nВторой абзац про задачи и финансы.\n\n"
+        "Третий абзац.\n\nЧетвёртый лишний.\n\nПятый лишний."
+    )
+    app.dependency_overrides[get_llm_client] = lambda: fake
+    try:
+        response = await client.get("/tasks/stimul", headers=headers)
+    finally:
+        app.dependency_overrides.pop(get_llm_client, None)
+
+    assert response.status_code == 200
+    text = response.json()["text"]
+    assert text == (
+        "Первый абзац.\n\nВторой абзац про задачи и финансы.\n\nТретий абзац."
+    )
+    assert len(fake.prompts) == 1
+    system_prompt, user_prompt, temperature = fake.prompts[0]
+    assert "дворецк" in system_prompt
+    assert "принц" in system_prompt
+    assert "1–3 абзаца" in system_prompt
+    assert "Станислав" in user_prompt
+    assert "Задач" in user_prompt
+    assert temperature >= 0.9
+
+
+async def test_advice_uses_llm_coach_prompt(client):
+    headers = await _auth_headers(client, "advice-llm@example.com")
+    fake = FakeGeneratingLLM("Разбор.\n\nСовет.")
+    app.dependency_overrides[get_llm_client] = lambda: fake
+    try:
+        response = await client.get("/tasks/advice", headers=headers)
+    finally:
+        app.dependency_overrides.pop(get_llm_client, None)
+
+    assert response.status_code == 200
+    assert response.json()["text"] == "Разбор.\n\nСовет."
+    system_prompt, user_prompt, _ = fake.prompts[0]
+    assert "коуч-тренер" in system_prompt
+    assert "советы" in user_prompt
+
+
+async def test_stimul_falls_back_when_llm_fails(client):
+    headers = await _auth_headers(client, "stimul-fail@example.com")
+    fake = FakeGeneratingLLM(error=LLMError("boom"))
+    app.dependency_overrides[get_llm_client] = lambda: fake
+    try:
+        response = await client.get("/tasks/stimul", headers=headers)
+    finally:
+        app.dependency_overrides.pop(get_llm_client, None)
+
+    assert response.status_code == 200
+    assert "Ваше Высочество" in response.json()["text"]

@@ -86,6 +86,8 @@
       '<circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4M12 8h.01"></path>',
     arrowRight: '<path d="M5 12h14M12 5l7 7-7 7"></path>',
     bolt: '<path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"></path>',
+    bulb:
+      '<path d="M9 18h6"></path><path d="M10 22h4"></path><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"></path>',
   };
 
   var TEMPLATE_META = {
@@ -197,6 +199,8 @@
   var confirmDialog = document.getElementById("confirm-dialog");
   var stimulDialog = document.getElementById("stimul-dialog");
   var stimulText = document.getElementById("stimul-text");
+  var adviceDialog = document.getElementById("advice-dialog");
+  var adviceText = document.getElementById("advice-text");
   var toasts = document.getElementById("toasts");
 
   /* ---------- Утилиты ---------- */
@@ -645,9 +649,18 @@
     );
   }
 
+  var WIDE_FIELDS = {
+    raw_notes: true,
+    next_shift_recommendations: true,
+    inventory_notes: true,
+    equipment_issues: true,
+    safety_incidents: true,
+    incidents: true,
+  };
+
   function renderDetails(task) {
     var baseRows = [
-      '<div class="kv"><dt>Описание</dt><dd>' +
+      '<div class="kv kv-wide"><dt>Описание</dt><dd>' +
         (task.description ? esc(task.description) : "—") +
         "</dd></div>",
       '<div class="kv"><dt>Исполнитель</dt><dd>' +
@@ -693,11 +706,17 @@
           '<div class="kv-grid">' +
             keys
               .map(function (key) {
+                var value = data[key];
+                var wide =
+                  WIDE_FIELDS[key] ||
+                  (typeof value === "string" && value.length > 90);
                 return (
-                  '<div class="kv"><dt>' +
+                  '<div class="kv' +
+                  (wide ? " kv-wide" : "") +
+                  '"><dt>' +
                   esc(FIELD_LABELS[key] || key) +
                   "</dt><dd>" +
-                  renderValue(key, data[key]) +
+                  renderValue(key, value) +
                   "</dd></div>"
                 );
               })
@@ -905,6 +924,9 @@
       '<button class="btn btn-secondary" type="button" data-action="stimul">' +
       icon("bolt") +
       "Дать пинка</button>" +
+      '<button class="btn btn-secondary" type="button" data-action="advice">' +
+      icon("bulb") +
+      "Дать совет</button>" +
       '<button class="btn btn-secondary" type="button" data-action="go-tasks">' +
       "Все задачи" +
       icon("arrowRight") +
@@ -1091,6 +1113,9 @@
       '<button class="btn btn-stimp" type="button" data-action="stimul" title="Дать пинка: разбор задач и финансов">' +
       icon("bolt") +
       "Дать пинка</button>" +
+      '<button class="btn btn-secondary" type="button" data-action="advice" title="Дать совет: разбор планов и финансов от коуча">' +
+      icon("bulb") +
+      "Дать совет</button>" +
       '<button class="btn btn-icon" type="button" data-action="refresh" aria-label="Обновить" title="Обновить">' +
       icon("refresh") +
       "</button>" +
@@ -1517,14 +1542,31 @@
   }
 
   async function showStimul() {
+    if (stimulText) stimulText.textContent = "Секунду, подбираю слова...";
+    if (stimulDialog) stimulDialog.showModal();
     try {
       var data = await api("/tasks/stimul");
       if (stimulText) {
         stimulText.textContent =
           (data && data.text) || "Пока нечего сказать — сделай хоть что-нибудь.";
       }
-      if (stimulDialog) stimulDialog.showModal();
     } catch (err) {
+      if (stimulDialog && stimulDialog.open) stimulDialog.close();
+      handleError(err);
+    }
+  }
+
+  async function showAdvice() {
+    if (adviceText) adviceText.textContent = "Секунду, готовлю разбор...";
+    if (adviceDialog) adviceDialog.showModal();
+    try {
+      var data = await api("/tasks/advice");
+      if (adviceText) {
+        adviceText.textContent =
+          (data && data.text) || "Пока нечего советовать — начни с одной задачи.";
+      }
+    } catch (err) {
+      if (adviceDialog && adviceDialog.open) adviceDialog.close();
       handleError(err);
     }
   }
@@ -1609,6 +1651,8 @@
       loadAll(true);
     } else if (action === "stimul") {
       showStimul();
+    } else if (action === "advice") {
+      showAdvice();
     } else if (action === "logout") {
       logout();
     }
@@ -1692,6 +1736,21 @@
     if (stimulDialog) {
       stimulDialog.addEventListener("click", function (event) {
         if (event.target === stimulDialog) stimulDialog.close();
+      });
+    }
+
+    var adviceClose = document.getElementById("advice-close");
+    var adviceOk = document.getElementById("advice-ok");
+    [adviceClose, adviceOk].forEach(function (btn) {
+      if (btn) {
+        btn.addEventListener("click", function () {
+          if (adviceDialog && adviceDialog.open) adviceDialog.close();
+        });
+      }
+    });
+    if (adviceDialog) {
+      adviceDialog.addEventListener("click", function (event) {
+        if (event.target === adviceDialog) adviceDialog.close();
       });
     }
 

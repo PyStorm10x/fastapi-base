@@ -149,6 +149,21 @@
   </div>
 </dialog>
 
+<dialog class="modal" id="advice-dialog">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>Дать совет</h2>
+      <button class="btn btn-icon" type="button" id="advice-close" aria-label="Закрыть">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+      </button>
+    </div>
+    <div class="stimul-text" id="advice-text"></div>
+    <div class="modal-foot">
+      <button class="btn btn-primary" type="button" id="advice-ok">Понятно</button>
+    </div>
+  </div>
+</dialog>
+
 <div class="toasts" id="toasts" aria-live="polite"></div>
 {% endblock %}
 {% block scripts %}

@@ -245,6 +245,7 @@ async def test_bot_started_creates_account_and_shows_credentials(
         "Сбросить пароль",
         "Удалить аккаунт",
         "Дать пинка",
+        "Дать совет",
         "Помощь",
     ]
     callbacks = {button["payload"] for button in flat if button["type"] == "callback"}
@@ -253,6 +254,7 @@ async def test_bot_started_creates_account_and_shows_credentials(
         "reset_password",
         "delete",
         "stimul",
+        "advice",
         "help",
     }
 
@@ -602,6 +604,34 @@ async def test_stimul_command_and_callback_send_motivation(
     assert "Задач — ноль" in callback_message["text"]
 
 
+async def test_advice_command_and_callback_send_advice(
+    client, fake_max, global_bot, db_engine
+):
+    await client.post(
+        "/webhooks/max",
+        json=_bot_started(first_name="Станислав"),
+        headers=_headers(),
+    )
+    await client.post(
+        "/webhooks/max",
+        json=_message_update("/advice", mid="m-advice"),
+        headers=_headers(),
+    )
+    message = fake_max.messages[-1]
+    assert message["buttons"] is None
+    assert "Станислав" in message["text"]
+    assert "3–5 конкретных дел" in message["text"]
+
+    await client.post(
+        "/webhooks/max",
+        json=_callback_update("advice", callback_id="cb-advice"),
+        headers=_headers(),
+    )
+    callback_message = fake_max.messages[-1]
+    assert callback_message["buttons"] is None
+    assert "3–5 конкретных дел" in callback_message["text"]
+
+
 async def test_setup_global_bot_registers_webhook_and_menu(fake_max, global_bot):
     await bot_module.setup_global_bot(fake_max)
 
@@ -618,7 +648,7 @@ async def test_setup_global_bot_registers_webhook_and_menu(fake_max, global_bot)
 
     assert fake_max.commands is not None
     names = [command["name"] for command in fake_max.commands]
-    assert {"start", "portal", "delete", "stimul"} <= set(names)
+    assert {"start", "portal", "delete", "stimul", "advice"} <= set(names)
     assert len(names) <= 32
 
 

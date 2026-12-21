@@ -18,6 +18,7 @@ from max_integration.bot import setup_global_bot
 from max_integration.client import MaxClient
 from max_integration.events import WS_CHANNEL, subscriber_loop
 from max_integration.webhook import router as webhook_router
+from services.llm import GigaChatClient
 from services.logging import request_id_var, setup_logging
 from services.ratelimit import LOGIN_RULE, REGISTER_RULE, check_rate_limit
 from services.tls import build_ssl_context
@@ -56,6 +57,8 @@ async def lifespan(app: FastAPI):
         timeout=httpx.Timeout(connect=5.0, read=30.0, write=30.0, pool=5.0),
         verify=build_ssl_context(),
     )
+    # LLM-клиент для HTTP-роутов («Дать пинка», «Дать совет»).
+    app.state.llm_client = GigaChatClient(http_client=app.state.http_client)
     # Общий MAX-бот: регистрируем webhook и меню команд (если задан
     # MAX_BOT_TOKEN). Ошибки MAX не должны ронять запуск приложения.
     try:

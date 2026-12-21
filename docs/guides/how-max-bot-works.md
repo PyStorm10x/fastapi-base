@@ -10,8 +10,10 @@
   `message_callback`) и меню команд `PATCH /me/commands`. Пользователь
   пишет `/start` — создаётся аккаунт портала, привязанный к MAX `user_id`;
   бот присылает логин, пароль и кнопку-ссылку на `/portal/enter`, которая
-  сразу входит в аккаунт. `/delete` удаляет аккаунт и все данные,
-  `/stimul` («Дать пинка») присылает мотивационный разбор задач и финансов.
+  сразу входит в аккаунт (и открывает вкладку «Задачи»). `/delete` удаляет
+  аккаунт и все данные,   `/stimul` («Дать пинка») присылает художественный
+  разбор задач и финансов от дворецкого (LLM + fallback), `/advice`
+  («Дать совет») — разбор планов и финансов от коуча (LLM + fallback).
 - **Свой бот у пользователя** — пользователь портала вводит `bot_token` и
   `webhook_secret` своего бота; бэкенд проверяет токен через `getMe`,
   регистрирует webhook у MAX (`POST /subscriptions`) и сохраняет секреты
@@ -50,14 +52,16 @@
    `/portal/enter` отправляет токен на `POST /auth/portal-link`, получает
    обычный `access_token` и переходит на `/portal`.
 4. Команды: `/start`, `/portal`, `/account`, `/reset_password`, `/delete`,
-   `/stimul`, `/help`. `/reset_password` генерирует новый пароль (старый
-   bcrypt-хеш перезаписывается), `/delete` спрашивает подтверждение
+   `/stimul`, `/advice`, `/help`. `/reset_password` генерирует новый пароль
+   (старый bcrypt-хеш перезаписывается), `/delete` спрашивает подтверждение
    inline-кнопками `delete_confirm` / `delete_cancel`. `/stimul` (и callback
-   `stimul`) вызывает `_send_stimul`: `collect_user_stats` +
-   `build_stimul_text` из `services/motivation.py` (без LLM) и отправляет
-   текст без кнопок.
+   `stimul`) вызывает `_send_stimul` (`generate_stimul` — LLM-промпт
+   дворецкого + fallback), `/advice` (callback `advice`) — `_send_advice`
+   (`generate_advice` — промпт коуча + fallback); оба отправляют текст без
+   кнопок.
    Полное меню `main_menu()` — «Открыть портал», «Аккаунт», «Сбросить
-   пароль», «Удалить аккаунт», «Дать пинка», «Помощь» — прикрепляется
+   пароль», «Удалить аккаунт», «Дать пинка», «Дать совет», «Помощь» —
+  прикрепляется
    только к ответу на `/start` / `bot_started`: в MAX нет постоянной
    reply-клавиатуры, inline-кнопки живут только под сообщением, поэтому
    остальные ответы бота (включая ответы воркера) идут без кнопок, чтобы чат
@@ -83,7 +87,7 @@
 - `message_callback`: на нажатие отвечает `POST /answers?callback_id=...`
   (`notification="Готово"`), затем выполняет действие (`delete`,
   `delete_confirm`, `delete_cancel`, `account`, `portal`,
-  `reset_password`, `stimul`, `help`).
+  `reset_password`, `stimul`, `advice`, `help`).
 - Ошибки отправки в MAX логируются (`stage=send_error`) и не роняют webhook,
   чтобы MAX не ретраил и не дублировал события.
 

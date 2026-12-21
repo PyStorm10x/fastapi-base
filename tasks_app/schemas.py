@@ -46,3 +46,7 @@ class TaskList(BaseModel):
 
 class StimulRead(BaseModel):
     text: str
+
+
+class AdviceRead(BaseModel):
+    text: str

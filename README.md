@@ -130,8 +130,9 @@ curl http://localhost:8000/health                   # → {"status":"ok"}
   `/start` — создаётся аккаунт портала, привязанный к его MAX `user_id`; бот
   присылает логин, пароль и кнопку «Открыть портал» (вход по ссылке
   `/portal/enter?token=...`). Имя из профиля MAX (`display_name`) показывается
-  в портале вместо ID. Удаление — командой `/delete` в чате, `/stimul` («Дать
-  пинка») — мотивационный разбор задач и финансов. См.
+  в портале вместо ID. Ссылка «Открыть портал» сразу открывает вкладку
+  «Задачи». Удаление — командой `/delete` в чате, `/stimul` («Дать пинка») —
+  художественный разбор задач и финансов от дворецкого (LLM + fallback). См.
   [docs/user-guide.md](docs/user-guide.md#регистрация-и-вход-через-max-бота).
 - **Свой бот у пользователя.** Регистрация на `/register` → `/login` →
   `/portal` → вкладка «Настройки» → сохранить токен и webhook-секрет MAX-бота
@@ -192,26 +193,27 @@ Docker Hub → SSH-деплой → Telegram-уведомление. Подро�
 | STT | GigaAM, SaluteSpeech, stub (fallback-цепочка) |
 | Vision | GigaChat Vision, Tesseract (lang=rus+eng), stub |
 | Документы | pypdf, python-docx, PyMuPDF (OCR-фолбэк), openpyxl |
-| Frontend | Jinja2 + ванильный JS/CSS (вкладки: обзор, задачи, финансы, настройки; тема по умолчанию ночная «Матрица», светлая — изумрудно-бежевая) |
+| Frontend | Jinja2 + ванильный JS/CSS (вкладки: обзор, задачи, финансы, настройки; тема по умолчанию дневная изумрудно-бежевая, ночная — «Матрица»; мобильная адаптация) |
 | Деплой | `deploy/docker-compose.yml` за существующим Traefik, multi-stage `deploy/Dockerfile`, GitHub Actions → Docker Hub |
 | Тесты и качество | pytest, pytest-asyncio, httpx.AsyncClient, SQLite + PostgreSQL; ruff, GitHub Actions (`test-sqlite`, `test-postgres`) |
 
 ## Тесты и качество
 
-- **249 passed, 1 skipped** (SQLite in-memory и PostgreSQL 16).
+- **259 passed, 1 skipped** (SQLite in-memory и PostgreSQL 16).
 - CI: `test-sqlite` (ruff + pytest) и `test-postgres` (сервисы postgres+redis,
   `TEST_DB_URL`).
 - Покрыто: auth/JWT, CRUD задач, изоляция пользователей, физическое удаление
-  (404 после DELETE), «Дать пинка» (`/tasks/stimul`, `services/motivation.py`),
+  (404 после DELETE), «Дать пинка» (`/tasks/stimul`, LLM-промпт дворецкого +
+  fallback) и «Дать совет» (`/tasks/advice`, коуч-промпт + fallback),
   WebSocket (события + изоляция), настройки MAX-бота (шифрование, повторный
   PUT), webhook (403/404/400/503, идемпотентность, лимиты 10/20 MB,
   text/image/document/.exe/.xls), STT/LLM fallback + retry, vision, document
   (PDF/DOCX/TXT/XLSX, fallback OCR), worker (ветвление по `message_type`,
   идемпотентность, ошибки, человекочитаемая дата в ответе), общий MAX-бот
   (регистрация/удаление по MAX `user_id`, `display_name` из MAX,
-  ссылка-вход `/portal/enter`, меню команд, callback-кнопки, `/stimul`,
-  меню только у `/start`), портал (страницы, статика, вкладки), Redis
-  Pub/Sub, graceful shutdown, structured logs.
+  ссылка-вход `/portal/enter` → вкладка «Задачи», меню команд,
+  callback-кнопки, `/stimul`, меню только у `/start`), портал (страницы,
+  статика, вкладки, темы), Redis Pub/Sub, graceful shutdown, structured logs.
 - В тестах используются `dependency_overrides`, `FakeMaxClient` / `FakePool` /
   `FakeRedis` / stub-провайдеры, `httpx.MockTransport` и `caplog` (секреты и
   транскрипты не попадают в логи) — подробнее в
