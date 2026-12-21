@@ -224,7 +224,7 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --no-bu
    `ARQ pool is unavailable at startup`; если есть — Redis не был доступен.
 
 5. **Регистрация через браузер:** открыть `https://<DOMAIN>/register`,
-   зарегистрироваться, войти на `/login` → попадёте на `/portal/tasks`.
+   зарегистрироваться, войти на `/login` → попадёте на `/portal`.
 
 6. **Настройка MAX-бота:** получить токен бота на
    `https://business.max.ru/self` → «Чат-боты» → «⋮» → «Настройки» (нужен

@@ -20,7 +20,7 @@ ADR (Architecture Decision Record) фиксирует одно принятое 
 | [0008](0008-idempotency-voice-message-id.md) | Идемпотентность через `voice_message_id` | Accepted | 2026-12-17 | UNIQUE на `voice_messages.max_message_id` и `tasks.voice_message_id` |
 | [0009](0009-websocket-auth-query-param.md) | WebSocket auth через `?token=` | Accepted | 2026-12-17 | JWT в query-параметре — осознанный trade-off для MVP |
 | [0010](0010-postgresql-vs-sqlite.md) | PostgreSQL + asyncpg vs SQLite | Accepted | 2026-12-17 | PostgreSQL в проде и CI, SQLite in-memory в быстрых тестах |
-| [0011](0011-jinja2-htmx-no-spa.md) | Jinja2 + HTMX вместо SPA | Accepted | 2026-12-17 | Серверный HTML и HTMX-фрагменты без отдельного фронтенда |
+| [0011](0011-jinja2-htmx-no-spa.md) | Jinja2 + ванильный JS вместо SPA | Accepted | 2026-12-21 | HTML-каркасы на Jinja2, интерактивный портал на ванильном JS/CSS без сборки |
 | [0012](0012-structured-json-logging.md) | Structured JSON logging + `request_id` | Accepted | 2026-12-17 | JSON-логи с `request_id` из `ContextVar` через middleware |
 | [0013](0013-503-on-arq-pool-none.md) | 503 при `arq_pool=None` | Accepted | 2026-12-17 | Webhook отвечает 503, а не теряет событие молча, если Redis недоступен |
 | [0014](0014-gigachat-json-schema.md) | GigaChat JSON-schema `response_format` | Accepted | 2026-12-17 | Модель возвращает задачу по схеме, `temperature=0`, retry на невалидный JSON |

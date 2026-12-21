@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}Портал — Слово в дело{% endblock %}
+{% block body_class %}portal-body{% endblock %}
+{% block content %}
+<div class="app">
+  <aside class="sidebar">
+    <a class="brand" href="/portal">
+      <span class="brand-logo" aria-hidden="true">
+        <svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M4 12v-1M8 12V8M12 12V4M16 12V7M20 12v-2"></path></svg>
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">Слово в дело</span>
+        <span class="brand-tag">портал</span>
+      </span>
+    </a>
+
+    <nav class="nav" aria-label="Разделы портала">
+      <div class="nav-section">Рабочее пространство</div>
+      <a class="nav-item" href="/portal#overview" data-tab="overview">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8V3H3zM13 21h8V11h-8zM13 3v6h8V3zM3 21h8v-6H3z"></path></svg>
+        Обзор
+      </a>
+      <a class="nav-item" href="/portal#tasks" data-tab="tasks">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+        Задачи
+        <span class="nav-count" id="nav-tasks-count">0</span>
+      </a>
+      <a class="nav-item" href="/portal#finance" data-tab="finance">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"></path><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"></path><path d="M18 12a2 2 0 0 0 0 4h4v-4z"></path></svg>
+        Финансы
+      </a>
+      <div class="nav-section">Аккаунт</div>
+      <a class="nav-item" href="/portal#settings" data-tab="settings">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        Настройки
+      </a>
+    </nav>
+
+    <div class="sidebar-footer">
+      <div class="user-card">
+        <div class="avatar" id="user-avatar">?</div>
+        <div class="user-meta">
+          <div class="user-name" id="user-name">Загрузка...</div>
+          <div class="user-role">Аккаунт MAX</div>
+        </div>
+      </div>
+      <button class="btn btn-ghost btn-block" type="button" id="logout-btn">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><path d="M16 17l5-5-5-5M21 12H9"></path></svg>
+        Выйти
+      </button>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="topbar-title">
+        <h1 id="page-title">Обзор</h1>
+        <p id="page-subtitle">Сводка по задачам и финансам</p>
+      </div>
+      <div class="topbar-actions">
+        <span class="live-pill" id="live-pill" title="Обновления в реальном времени">
+          <span class="live-dot"></span>
+          <span id="live-text">Онлайн</span>
+        </span>
+        <button class="btn btn-icon" type="button" data-theme-toggle aria-label="Сменить тему"></button>
+        <button class="btn btn-primary" type="button" id="add-task-btn">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+          <span class="btn-text">Новая задача</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="view" id="view"></main>
+  </div>
+</div>
+
+<dialog class="modal" id="task-dialog">
+  <form class="modal-card" id="task-form" novalidate>
+    <div class="modal-head">
+      <h2 id="task-dialog-title">Новая задача</h2>
+      <button class="btn btn-icon" type="button" id="task-cancel" aria-label="Закрыть">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" name="id">
+      <label class="field" for="task-title">
+        <span>Название</span>
+        <input class="input" id="task-title" type="text" name="title" maxlength="500" placeholder="Например, позвонить Ивану" required>
+      </label>
+      <label class="field" for="task-description">
+        <span>Описание</span>
+        <textarea class="input textarea" id="task-description" name="description" placeholder="Подробности, контекст, заметки"></textarea>
+      </label>
+      <div class="field-row">
+        <label class="field" for="task-due">
+          <span>Срок</span>
+          <input class="input" id="task-due" type="datetime-local" name="due_at">
+        </label>
+        <label class="field" for="task-assignee">
+          <span>Ответственный</span>
+          <input class="input" id="task-assignee" type="text" name="assignee" maxlength="255" placeholder="Имя">
+        </label>
+      </div>
+      <label class="field" for="task-status">
+        <span>Статус</span>
+        <select class="input" id="task-status" name="status">
+          <option value="open">Открыта</option>
+          <option value="done">Выполнена</option>
+          <option value="cancelled">Отменена</option>
+        </select>
+      </label>
+      <div class="form-error" id="task-error" role="alert"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" type="button" id="task-cancel-2">Отмена</button>
+      <button class="btn btn-primary" type="submit" id="task-submit">
+        <span class="spinner" aria-hidden="true"></span>
+        <span class="btn-label">Сохранить</span>
+      </button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="modal" id="confirm-dialog">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>Отменить задачу?</h2>
+    </div>
+    <p id="confirm-text" style="color: var(--text-secondary); font-size: .92rem"></p>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" type="button" id="confirm-cancel">Оставить</button>
+      <button class="btn btn-danger" type="button" id="confirm-ok">Отменить задачу</button>
+    </div>
+  </div>
+</dialog>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/js/auth.js"></script>
+<script src="/static/js/portal.js"></script>
+{% endblock %}

@@ -72,7 +72,7 @@ MAX-бота → голосовое → задача → идемпотентн�
       сертификат получен (ошибки — см.
       [operations/troubleshooting.md](operations/troubleshooting.md)).
 - [ ] `https://<DOMAIN>/register` открывается, регистрация проходит.
-- [ ] Вход через `/login` → открывается `/portal/tasks`.
+- [ ] Вход через `/login` → открывается `/portal` (вкладки «Обзор», «Задачи», «Финансы», «Настройки»).
 - [ ] `GET /settings/max` с Bearer-токеном отвечает
       `{"max_bot_id": null, "is_active": false, "has_token": false}` (бот
       ещё не настроен).
@@ -89,7 +89,7 @@ MAX-бота → голосовое → задача → идемпотентн�
       `/reset_password`, `/delete`, `/help`.
 - [ ] `/start` создаёт аккаунт, присылает логин, пароль и кнопку «Открыть
       портал»; кнопка открывает `/portal/enter` и сразу пускает в
-      `/portal/tasks`.
+      `/portal`.
 - [ ] `/delete` → «Да, удалить» удаляет аккаунт; повторный `/start` создаёт
       новый.
 
@@ -115,7 +115,7 @@ MAX-бота → голосовое → задача → идемпотентн�
 
 - [ ] Отправить боту в MAX голосовое («Позвонить Ивану завтра в 15:00»).
 - [ ] Бот ответил в MAX «Задача создана: …».
-- [ ] Задача появилась в портале `/portal/tasks` (или в `GET /tasks`).
+- [ ] Задача появилась в портале `/portal` (или в `GET /tasks`).
 - [ ] В логах воркера видны стадии `stage=stt_done`, `stage=llm_done`,
       `stage=reply_sent` (с одним `request_id`).
 - [ ] `docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec redis redis-cli get 'voice:<max_message_id>'`

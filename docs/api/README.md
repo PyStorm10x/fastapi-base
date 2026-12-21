@@ -5,8 +5,8 @@
 Всё приложение отдаётся одним FastAPI-процессом (`main.py`): JSON REST API
 (`/auth`, `/tasks`, `/settings`), публичные webhook'и MAX
 (`/webhooks/max` для общего бота и `/webhooks/max/{user_id}` для своего),
-WebSocket (`/ws/tasks`) и HTML-страницы портала (`/login`, `/register`,
-`/portal/enter`, `/portal/tasks`). REST и портал используют Bearer JWT,
+WebSocket (`/ws/tasks`), HTML-страницы портала (`/login`, `/register`,
+`/portal/enter`, `/portal`) и статику (`/static`). REST и портал используют Bearer JWT,
 webhook — заголовок `X-Max-Bot-Api-Secret`, WebSocket — JWT в
 query-параметре. Базовый URL — домен, на который указывает `DOMAIN`
 (локально — `http://localhost:8000`).
@@ -25,7 +25,7 @@ flowchart LR
         P_LOGIN["GET /login"]
         P_REG["GET /register"]
         P_ENTER["GET /portal/enter?token=..."]
-        P_TASKS["GET /portal/tasks"]
+        P_PORTAL["GET /portal<br/>GET /portal/tasks"]
     end
     subgraph JWT["Bearer JWT"]
         ME["GET /auth/me"]
@@ -41,7 +41,7 @@ flowchart LR
     end
 ```
 
-HTML-страницы портала (`/login`, `/register`, `/portal/tasks`,
+HTML-страницы портала (`/login`, `/register`, `/portal`, `/portal/tasks`,
 `/portal/tasks/items`) — не JSON API, но входят в это приложение и описаны
 ниже. Отдельного файла для них нет: они относятся к
 [ADR-0011](../adr/0011-jinja2-htmx-no-spa.md) и
@@ -51,7 +51,7 @@ HTML-страницы портала (`/login`, `/register`, `/portal/tasks`,
 
 | Способ | Где используется | Как передаётся |
 |---|---|---|
-| Нет (public) | `GET /health`, `POST /auth/register`, `POST /auth/login`, `POST /auth/portal-link`, `GET /login`, `GET /register`, `GET /portal/enter`, `GET /portal/tasks` | — |
+| Нет (public) | `GET /health`, `POST /auth/register`, `POST /auth/login`, `POST /auth/portal-link`, `GET /login`, `GET /register`, `GET /portal/enter`, `GET /portal`, `GET /portal/tasks`, `GET /static/*` | — |
 | Bearer JWT | `/auth/me`, `/tasks*`, `/settings/max`, `GET /portal/tasks/items` | `Authorization: Bearer <access_token>` |
 | Webhook secret | `POST /webhooks/max`, `POST /webhooks/max/{user_id}` | заголовок `X-Max-Bot-Api-Secret: <webhook_secret>` |
 | Query JWT | `WS /ws/tasks` | `?token=<access_token>` |
@@ -115,10 +115,12 @@ HS256, payload `{"sub": "<user_id>", "exp": ...}`, время жизни —
 |---|---|---|
 | `GET /login` | нет | `templates/login.html` (форма входа, JS шлёт `POST /auth/login` form-data, кладёт `access_token` в `localStorage`) |
 | `GET /register` | нет | `templates/register.html` (форма регистрации, JS шлёт JSON `POST /auth/register`) |
-| `GET /portal/tasks` | нет на сервере (проверка токена в JS: редирект на `/login`) | `templates/tasks.html` (форма добавления задачи + HTMX-контейнер списка) |
-| `GET /portal/tasks/items` | Bearer JWT | HTML-фрагмент списка задач текущего пользователя (`templates/tasks_items.html`), вызывается HTMX каждые 5 секунд и по событию `task-changed` |
+| `GET /portal` | нет на сервере (проверка токена в JS: редирект на `/login`) | `templates/portal.html` — оболочка портала (вкладки `#overview`, `#tasks`, `#finance`, `#settings`; данные грузятся из REST API) |
+| `GET /portal/tasks` | нет на сервере | то же `portal.html` (старый адрес открывает вкладку «Задачи») |
+| `GET /portal/tasks/items` | Bearer JWT | HTML-фрагмент списка задач текущего пользователя (`templates/tasks_items.html`), оставлен для совместимости и тестов |
+| `GET /static/*` | нет | CSS/JS портала: `static/css/app.css`, `static/js/portal.js`, `static/js/auth.js` |
 
-Код: `tasks_app/portal.py`, `templates/*`.
+Код: `tasks_app/portal.py`, `templates/*`, `static/*`.
 
 ## Документы API
 

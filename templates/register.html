@@ -1,32 +1,146 @@
 {% extends "base.html" %}
-{% block title %}Регистрация{% endblock %}
-{% block heading %}Регистрация{% endblock %}
+{% block title %}Регистрация — Слово в дело{% endblock %}
+{% block body_class %}auth-body{% endblock %}
 {% block content %}
-<form id="register-form">
-  <label>Email<br><input type="email" name="email" required></label><br>
-  <label>Пароль<br><input type="password" name="password" required minlength="6"></label><br>
-  <button type="submit">Зарегистрироваться</button>
-  <p id="message" class="error"></p>
-</form>
-<p>Уже есть аккаунт? <a href="/login">Войти</a></p>
+<button class="btn btn-icon auth-theme-toggle" type="button" data-theme-toggle aria-label="Сменить тему"></button>
+
+<div class="auth-shell">
+  <section class="auth-brand">
+    <div class="brand-mark">
+      <span class="brand-logo" aria-hidden="true">
+        <svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M4 12v-1M8 12V8M12 12V4M16 12V7M20 12v-2"></path></svg>
+      </span>
+      Слово в дело
+    </div>
+    <div>
+      <h1>Свой MAX-бот —<br>свой аккаунт.</h1>
+      <p class="lead">Регистрация по email нужна, только если вы подключаете собственного MAX-бота. Обычный путь проще: напишите <code>/start</code> боту «Слово в дело».</p>
+    </div>
+    <ul class="auth-features">
+      <li>
+        <span class="feature-icon" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"></path></svg>
+        </span>
+        <div><strong>Личные данные отдельно</strong><br>Задачи и финансы видны только владельцу аккаунта.</div>
+      </li>
+      <li>
+        <span class="feature-icon" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+        </span>
+        <div><strong>Пароль хранится зашифрованным</strong><br>В базе — только bcrypt-хеш пароля.</div>
+      </li>
+    </ul>
+  </section>
+
+  <section class="auth-panel">
+    <div class="auth-card">
+      <div>
+        <h2>Регистрация</h2>
+        <p class="subtitle">Аккаунт для работы с собственным MAX-ботом.</p>
+      </div>
+
+      <form id="register-form" class="auth-form" novalidate>
+        <label class="field" for="register-email">
+          <span>Email или логин</span>
+          <div class="input-wrap">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"></rect><path d="M22 7l-10 6L2 7"></path></svg>
+            <input class="input" id="register-email" type="email" name="email" autocomplete="username" placeholder="you@example.com" required>
+          </div>
+        </label>
+
+        <label class="field" for="register-password">
+          <span>Пароль</span>
+          <div class="input-wrap">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+            <input class="input" id="register-password" type="password" name="password" autocomplete="new-password" placeholder="Минимум 6 символов" minlength="6" required>
+            <button class="password-toggle" type="button" data-toggle-password="register-password" aria-label="Показать пароль">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+            </button>
+          </div>
+        </label>
+
+        <label class="field" for="register-password-confirm">
+          <span>Повторите пароль</span>
+          <div class="input-wrap">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+            <input class="input" id="register-password-confirm" type="password" name="password_confirm" autocomplete="new-password" placeholder="Ещё раз" minlength="6" required>
+          </div>
+        </label>
+
+        <div class="form-error" id="register-error" role="alert"></div>
+
+        <button class="btn btn-primary btn-block" type="submit" id="register-submit">
+          <span class="spinner" aria-hidden="true"></span>
+          <span class="btn-label">Зарегистрироваться</span>
+        </button>
+      </form>
+
+      <div class="auth-hint">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"></path></svg>
+        <div><strong>Самый простой способ</strong> — написать <code>/start</code> боту «Слово в дело» в MAX: аккаунт создастся автоматически, без email и пароля.</div>
+      </div>
+
+      <p class="auth-footnote">Уже есть аккаунт? <a href="/login">Войти</a></p>
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/js/auth.js"></script>
 <script>
-document.getElementById("register-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const form = new FormData(e.target);
-  const resp = await fetch("/auth/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      email: form.get("email"),
-      password: form.get("password"),
-    }),
+(function () {
+  var form = document.getElementById("register-form");
+  var error = document.getElementById("register-error");
+  var submit = document.getElementById("register-submit");
+
+  form.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    AuthUI.clearError(error);
+    var email = form.email.value.trim();
+    var password = form.password.value;
+    var confirm = form.password_confirm.value;
+    if (!email || !password) {
+      AuthUI.showError(error, "Заполните все поля");
+      return;
+    }
+    if (password.length < 6) {
+      AuthUI.showError(error, "Пароль должен быть не короче 6 символов");
+      return;
+    }
+    if (password !== confirm) {
+      AuthUI.showError(error, "Пароли не совпадают");
+      return;
+    }
+    AuthUI.setBusy(submit, true, "Создаём аккаунт...");
+    try {
+      var resp = await fetch("/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email, password: password }),
+      });
+      if (!resp.ok) {
+        AuthUI.showError(
+          error,
+          resp.status === 409
+            ? "Этот email уже зарегистрирован"
+            : resp.status === 429
+              ? "Слишком много попыток. Попробуйте через минуту."
+              : "Ошибка регистрации"
+        );
+        return;
+      }
+      try {
+        sessionStorage.setItem("portal_flash", "Аккаунт создан. Войдите, чтобы продолжить.");
+      } catch (e) {
+        /* ignore */
+      }
+      window.location.href = "/login";
+    } catch (err) {
+      AuthUI.showError(error, "Нет связи с сервером. Попробуйте ещё раз.");
+    } finally {
+      AuthUI.setBusy(submit, false);
+    }
   });
-  if (!resp.ok) {
-    document.getElementById("message").textContent =
-      resp.status === 409 ? "Email уже зарегистрирован" : "Ошибка регистрации";
-    return;
-  }
-  window.location.href = "/login";
-});
+})();
 </script>
 {% endblock %}

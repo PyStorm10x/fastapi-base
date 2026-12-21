@@ -97,7 +97,7 @@ flowchart LR
     W -->|"INSERT tasks"| DB
     W -->|"SET voice:{mid} / PUBLISH ws:events"| R
     R -->|"subscriber_loop"| API
-    API -->|"WebSocket /ws/tasks"| PORTAL["Портал<br/>Jinja2 + HTMX"]
+    API -->|"WebSocket /ws/tasks"| PORTAL["Портал<br/>Jinja2 + JS"]
     PORTAL -->|"REST /tasks, /settings"| API
 ```
 
@@ -132,11 +132,9 @@ curl http://localhost:8000/health                   # → {"status":"ok"}
   `/portal/enter?token=...`). Удаление — командой `/delete` в чате. См.
   [docs/user-guide.md](docs/user-guide.md#регистрация-и-вход-через-max-бота).
 - **Свой бот у пользователя.** Регистрация на `/register` → `/login` →
-  `/portal/tasks` → сохранить токен и webhook-секрет MAX-бота через
-  `PUT /settings/max` (отдельной страницы настроек в портале пока нет; пример
-  curl — в
-  [docs/user-guide.md](docs/user-guide.md#подключение-max-бота)) → отправить
-  боту сообщение. Токен берётся на
+  `/portal` → вкладка «Настройки» → сохранить токен и webhook-секрет MAX-бота
+  (форма портала вызывает `PUT /settings/max`) → отправить боту сообщение.
+  Токен берётся на
   [business.max.ru](https://business.max.ru/self) в разделе «Чат-боты» →
   «Настройки»; в этом режиме он **не задаётся** в `.env` — каждый
   пользователь хранит свой токен зашифрованным в БД.
@@ -192,13 +190,13 @@ Docker Hub → SSH-деплой → Telegram-уведомление. Подро�
 | STT | GigaAM, SaluteSpeech, stub (fallback-цепочка) |
 | Vision | GigaChat Vision, Tesseract (lang=rus+eng), stub |
 | Документы | pypdf, python-docx, PyMuPDF (OCR-фолбэк), openpyxl |
-| Frontend | Jinja2 + HTMX (без SPA) |
+| Frontend | Jinja2 + ванильный JS/CSS (вкладки: обзор, задачи, финансы, настройки; светлая/тёмная тема) |
 | Деплой | `deploy/docker-compose.yml` за существующим Traefik, multi-stage `deploy/Dockerfile`, GitHub Actions → Docker Hub |
 | Тесты и качество | pytest, pytest-asyncio, httpx.AsyncClient, SQLite + PostgreSQL; ruff, GitHub Actions (`test-sqlite`, `test-postgres`) |
 
 ## Тесты и качество
 
-- **231 passed, 1 skipped** (SQLite in-memory и PostgreSQL 16).
+- **241 passed, 1 skipped** (SQLite in-memory и PostgreSQL 16).
 - CI: `test-sqlite` (ruff + pytest) и `test-postgres` (сервисы postgres+redis,
   `TEST_DB_URL`).
 - Покрыто: auth/JWT, CRUD задач, изоляция пользователей, soft-delete,
@@ -207,8 +205,9 @@ Docker Hub → SSH-деплой → Telegram-уведомление. Подро�
   text/image/document/.exe/.xls), STT/LLM fallback + retry, vision, document
   (PDF/DOCX/TXT/XLSX, fallback OCR), worker (ветвление по `message_type`,
   идемпотентность, ошибки), общий MAX-бот (регистрация/удаление по MAX
-  `user_id`, ссылка-вход `/portal/enter`, меню команд, callback-кнопки),
-  Redis Pub/Sub, graceful shutdown, structured logs.
+  `user_id`, ссылка-вход `/portal/enter`, меню команд, callback-кнопки,
+  меню только у `/start`), портал (страницы, статика, вкладки), Redis
+  Pub/Sub, graceful shutdown, structured logs.
 - В тестах используются `dependency_overrides`, `FakeMaxClient` / `FakePool` /
   `FakeRedis` / stub-провайдеры, `httpx.MockTransport` и `caplog` (секреты и
   транскрипты не попадают в логи) — подробнее в
@@ -243,8 +242,8 @@ TEST_DB_URL=postgresql+asyncpg://app:app@localhost:5432/app_test pytest tests -q
 
 - **WebSocket auth через `?token=`** — токен может попасть в access-логи;
   осознанный trade-off для MVP (см. ADR-0009).
-- **Redis Pub/Sub без гарантии доставки** — портал перезапрашивает список
-  задач по HTMX-таймеру.
+- **Redis Pub/Sub без гарантии доставки** — портал переподключает WebSocket
+  с backoff и перезагружает список задач при каждом событии.
 - **Два режима бота:** общий бот на всё приложение (`MAX_BOT_TOKEN`, аккаунт
   портала привязан к MAX `user_id`) и «свой бот у пользователя»
   (`UNIQUE(user_id)` на `max_bots`, см. ADR-0005). Общий бот — для
@@ -260,7 +259,8 @@ TEST_DB_URL=postgresql+asyncpg://app:app@localhost:5432/app_test pytest tests -q
 
 - Redis Pub/Sub без гарантии доставки: при необходимости — Redis Streams или
   outbox-таблица.
-- UI портала минимальный (Jinja2 + HTMX), без полноценного дизайна.
+- UI портала: Jinja2 + ванильный JS без сборки; дизайн-система и адаптив
+  лежат в `static/css/app.css`.
 - Интеграционные тесты с реальными MAX/GigaChat/STT не автоматизированы
   (требуют внешних credentials и доступности API).
 - `fitz` (PyMuPDF) выдаёт `FutureWarning: The fitz API is deprecated` —

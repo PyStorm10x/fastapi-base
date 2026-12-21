@@ -86,8 +86,9 @@ WebSocket оно **не публикуется**: статус обработк�
   остальным.
 - Доставка событий идёт через Redis Pub/Sub, который **не гарантирует
   доставку**: если подписчик FastAPI был отключён в момент `PUBLISH`,
-  событие теряется. Портал компенсирует это HTMX-таймером
-  `every 5s` на `/portal/tasks/items` (`templates/tasks.html:14`) — см.
+  событие теряется. Портал компенсирует это переподключением WebSocket с
+  backoff (`static/js/portal.js`) и перезагрузкой данных при каждом событии
+  и при открытии вкладки — см.
   [ADR-0004](../adr/0004-redis-single-instance.md).
 
 ## Пример клиента (JS)
@@ -100,7 +101,8 @@ const ws = new WebSocket(`${proto}//${location.host}/ws/tasks?token=${encodeURIC
 ws.onmessage = (e) => {
   const msg = JSON.parse(e.data);
   if (msg.event === "task_created" || msg.event === "task_updated") {
-    document.body.dispatchEvent(new Event("task-changed")); // HTMX перезагрузит список
+    // перезагрузить данные портала (в portal.js — debounce + loadAll)
+    scheduleReload();
   }
 };
 

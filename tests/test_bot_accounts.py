@@ -471,6 +471,8 @@ async def test_reset_password_changes_login_password(client, fake_max, global_bo
         r"Новый пароль: (\S+)", fake_max.messages[-1]["text"]
     ).group(1)
     assert new_password != old_password
+    # Меню кнопок остаётся только у /start, у ответа на сброс пароля кнопок нет.
+    assert fake_max.messages[-1]["buttons"] is None
 
     old_login = await client.post(
         "/auth/login",
@@ -485,7 +487,9 @@ async def test_reset_password_changes_login_password(client, fake_max, global_bo
     assert new_login.status_code == 200
 
 
-async def test_callback_help_and_portal_return_full_menu(client, fake_max, global_bot):
+async def test_callback_help_has_no_buttons_and_portal_shows_link(
+    client, fake_max, global_bot
+):
     await client.post("/webhooks/max", json=_bot_started(), headers=_headers())
     await client.post(
         "/webhooks/max",
@@ -494,18 +498,39 @@ async def test_callback_help_and_portal_return_full_menu(client, fake_max, globa
     )
     help_message = fake_max.messages[-1]
     assert "Что я умею" in help_message["text"]
-    help_buttons = [button["text"] for row in help_message["buttons"] for button in row]
-    assert help_buttons == [
-        "Открыть портал",
-        "Аккаунт",
-        "Сбросить пароль",
-        "Удалить аккаунт",
-        "Помощь",
-    ]
+    # Меню не дублируется под каждым сообщением — только у /start.
+    assert help_message["buttons"] is None
 
     await client.post(
         "/webhooks/max",
         json=_callback_update("portal", callback_id="cb-portal"),
+        headers=_headers(),
+    )
+    portal_message = fake_max.messages[-1]
+    link = _extract_link(portal_message["buttons"])
+    assert link.startswith("https://portal.test/portal/enter?token=")
+    flat = [button for row in portal_message["buttons"] for button in row]
+    assert [button["text"] for button in flat] == ["Открыть портал"]
+
+
+async def test_account_and_portal_commands_show_single_link_button(
+    client, fake_max, global_bot
+):
+    await client.post("/webhooks/max", json=_bot_started(), headers=_headers())
+    await client.post(
+        "/webhooks/max",
+        json=_message_update("/account", mid="m-account"),
+        headers=_headers(),
+    )
+    account_message = fake_max.messages[-1]
+    link = _extract_link(account_message["buttons"])
+    assert link.startswith("https://portal.test/portal/enter?token=")
+    flat = [button for row in account_message["buttons"] for button in row]
+    assert [button["text"] for button in flat] == ["Открыть портал"]
+
+    await client.post(
+        "/webhooks/max",
+        json=_message_update("/portal", mid="m-portal"),
         headers=_headers(),
     )
     portal_message = fake_max.messages[-1]
@@ -541,7 +566,7 @@ async def test_setup_global_bot_disabled_without_token(fake_max, monkeypatch):
 
 
 async def test_worker_uses_global_token_for_max_account(db_engine):
-    from worker import _reply_buttons, _resolve_bot_token
+    from worker import _resolve_bot_token
 
     factory = async_sessionmaker(db_engine, expire_on_commit=False)
     async with factory() as session:
@@ -557,11 +582,6 @@ async def test_worker_uses_global_token_for_max_account(db_engine):
         settings.max_bot_token = "global-token"
         try:
             token = await _resolve_bot_token(session, user.id)
-            buttons = await _reply_buttons(session, user.id)
         finally:
             settings.max_bot_token = ""
     assert token == "global-token"
-    assert buttons is not None
-    texts = [button["text"] for row in buttons for button in row]
-    assert "Открыть портал" in texts
-    assert "Помощь" in texts

@@ -88,7 +88,7 @@ flowchart LR
     W -->|"ответ в MAX"| MAXAPI
     W -->|"PUBLISH ws:events"| R
     R -->|subscriber_loop| API
-    API -->|"WebSocket /ws/tasks"| P["Портал<br/>Jinja2 + HTMX"]
+    API -->|"WebSocket /ws/tasks"| P["Портал<br/>Jinja2 + JS"]
     P -->|"REST /tasks, /settings"| API
 ```
 

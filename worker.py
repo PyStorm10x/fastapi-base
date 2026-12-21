@@ -100,35 +100,18 @@ async def _set_voice_status(
     await set_voice_status(redis, max_message_id, status, task_id)
 
 
-async def _reply_buttons(session, user_id: int) -> list[list[dict]] | None:
-    """Полное меню бота для ответа пользователю общего бота."""
-    if not settings.max_bot_token:
-        return None
-    max_user_id = await session.scalar(
-        select(User.max_user_id).where(User.id == user_id)
-    )
-    if max_user_id is None:
-        return None
-    from max_integration.bot import build_portal_link, main_menu
-
-    return main_menu(build_portal_link(user_id))
-
-
 async def _send_reply(
     max_client: MaxClient,
     bot_token: str,
     chat_id: str | None,
     text: str,
-    buttons: list[list[dict]] | None = None,
 ) -> None:
+    """Ответ в чат MAX без кнопок: меню показывается только на /start."""
     if not chat_id:
         logger.warning("No chat_id for reply")
         return
     try:
-        if buttons:
-            await max_client.send_message(bot_token, chat_id, text, buttons=buttons)
-        else:
-            await max_client.send_message(bot_token, chat_id, text)
+        await max_client.send_message(bot_token, chat_id, text)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Failed to send MAX reply: %s", type(exc).__name__)
 
@@ -205,7 +188,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
             )
             await _set_voice_status(redis, voice.max_message_id, "failed")
             return
-        reply_buttons = await _reply_buttons(session, voice.user_id)
         vision_provider: VisionProvider = ctx["vision_provider"]
         document_provider: DocumentProvider = ctx["document_provider"]
 
@@ -223,7 +205,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                     bot_token,
                     voice.chat_id,
                     MSG_RETRY,
-                    buttons=reply_buttons,
                 )
                 return
             transcript = voice.text_content
@@ -245,7 +226,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                     bot_token,
                     voice.chat_id,
                     MSG_RETRY,
-                    buttons=reply_buttons,
                 )
                 return
             except Exception as exc:  # noqa: BLE001
@@ -260,7 +240,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                     bot_token,
                     voice.chat_id,
                     MSG_RETRY,
-                    buttons=reply_buttons,
                 )
                 return
             try:
@@ -279,7 +258,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                     bot_token,
                     voice.chat_id,
                     MSG_RETRY,
-                    buttons=reply_buttons,
                 )
                 return
             except Exception as exc:  # noqa: BLE001
@@ -294,7 +272,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                     bot_token,
                     voice.chat_id,
                     MSG_RETRY,
-                    buttons=reply_buttons,
                 )
                 return
         elif voice.message_type == "document":
@@ -312,7 +289,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                     bot_token,
                     voice.chat_id,
                     MSG_XLS_UNSUPPORTED,
-                    buttons=reply_buttons,
                 )
                 return
             try:
@@ -334,7 +310,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                     bot_token,
                     voice.chat_id,
                     MSG_RETRY,
-                    buttons=reply_buttons,
                 )
                 return
             except Exception as exc:  # noqa: BLE001
@@ -349,7 +324,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                     bot_token,
                     voice.chat_id,
                     MSG_RETRY,
-                    buttons=reply_buttons,
                 )
                 return
             try:
@@ -372,7 +346,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                     bot_token,
                     voice.chat_id,
                     MSG_RETRY,
-                    buttons=reply_buttons,
                 )
                 return
             except Exception as exc:  # noqa: BLE001
@@ -387,7 +360,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                     bot_token,
                     voice.chat_id,
                     MSG_RETRY,
-                    buttons=reply_buttons,
                 )
                 return
         else:  # voice (default) — существующий flow, не меняем
@@ -410,7 +382,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                     bot_token,
                     voice.chat_id,
                     MSG_RETRY,
-                    buttons=reply_buttons,
                 )
                 return
             except Exception as exc:  # noqa: BLE001
@@ -425,7 +396,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                     bot_token,
                     voice.chat_id,
                     MSG_RETRY,
-                    buttons=reply_buttons,
                 )
                 return
 
@@ -447,7 +417,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                     bot_token,
                     voice.chat_id,
                     MSG_RETRY,
-                    buttons=reply_buttons,
                 )
                 return
             logger.info(
@@ -468,7 +437,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                 bot_token,
                 voice.chat_id,
                 MSG_RETRY,
-                buttons=reply_buttons,
             )
             return
 
@@ -494,7 +462,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                 bot_token,
                 voice.chat_id,
                 MSG_RETRY,
-                buttons=reply_buttons,
             )
             return
 
@@ -518,7 +485,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                 bot_token,
                 voice.chat_id,
                 MSG_RETRY,
-                buttons=reply_buttons,
             )
             return
         logger.info("voice_message_id=%s stage=llm_done", voice_message_id)
@@ -566,7 +532,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
                 bot_token,
                 voice.chat_id,
                 MSG_RETRY,
-                buttons=reply_buttons,
             )
             return
 
@@ -577,7 +542,6 @@ async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
             bot_token,
             voice.chat_id,
             reply,
-            buttons=reply_buttons,
         )
         logger.info(
             "voice_message_id=%s task_id=%s stage=reply_sent",

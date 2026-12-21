@@ -40,9 +40,16 @@ async def portal_enter_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(request, "portal_enter.html")
 
 
+@router.get("/portal", response_class=HTMLResponse)
+async def portal_page(request: Request) -> HTMLResponse:
+    """Портал: обзор, задачи, финансы и настройки (вкладки на клиенте)."""
+    return templates.TemplateResponse(request, "portal.html")
+
+
 @router.get("/portal/tasks", response_class=HTMLResponse)
 async def tasks_page(request: Request) -> HTMLResponse:
-    return templates.TemplateResponse(request, "tasks.html")
+    """Старый адрес списка задач — открывает портал на вкладке «Задачи»."""
+    return templates.TemplateResponse(request, "portal.html")
 
 
 @router.get("/portal/tasks/items", response_class=HTMLResponse)

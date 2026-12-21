@@ -296,6 +296,8 @@ async def test_text_task_creates_task(factory):
     assert tasks[0].title == "Позвонить Ивану"
     assert stt.calls == 0
     assert "Задача создана" in ctx["max_client"].sent[0][2]
+    # Меню кнопок в ответах воркера не прикрепляется — только на /start.
+    assert ctx["max_client"].sent_buttons == [None]
 
 
 async def test_text_empty_content_fails(factory):

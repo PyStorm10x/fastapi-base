@@ -1,0 +1,1659 @@
+/* ==========================================================================
+   Слово в дело — портал (SPA на ванильном JS поверх REST API + WebSocket)
+   Вкладки: #overview, #tasks, #finance, #settings
+   ========================================================================== */
+(function () {
+  "use strict";
+
+  var TOKEN_KEY = "access_token";
+  if (!localStorage.getItem(TOKEN_KEY)) {
+    window.location.href = "/login";
+    return;
+  }
+
+  var TABS = ["overview", "tasks", "finance", "settings"];
+  var TAB_META = {
+    overview: {
+      title: "Обзор",
+      subtitle: "Сводка по задачам и финансам",
+    },
+    tasks: {
+      title: "Задачи",
+      subtitle: "Всё, что вы наговорили, написали или добавили вручную",
+    },
+    finance: {
+      title: "Финансы",
+      subtitle: "Доходы и расходы из голосовых сообщений",
+    },
+    settings: {
+      title: "Настройки",
+      subtitle: "Шаблон извлечения, бот и аккаунт",
+    },
+  };
+
+  var ICONS = {
+    overview:
+      '<path d="M3 13h8V3H3zM13 21h8V11h-8zM13 3v6h8V3zM3 21h8v-6H3z"/>',
+    tasks:
+      '<path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>',
+    finance:
+      '<path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"></path><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"></path><path d="M18 12a2 2 0 0 0 0 4h4v-4z"></path>',
+    settings:
+      '<circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>',
+    plus: '<path d="M12 5v14M5 12h14"></path>',
+    check: '<path d="M20 6L9 17l-5-5"></path>',
+    edit:
+      '<path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"></path>',
+    trash:
+      '<path d="M3 6h18"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>',
+    calendar:
+      '<rect x="3" y="4" width="18" height="18" rx="2"></rect><path d="M16 2v4M8 2v4M3 10h18"></path>',
+    user:
+      '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>',
+    mic:
+      '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"></path>',
+    inbox:
+      '<path d="M22 12h-6l-2 3h-4l-2-3H2"></path><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>',
+    logout:
+      '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><path d="M16 17l5-5-5-5M21 12H9"></path>',
+    search: '<circle cx="11" cy="11" r="8"></circle><path d="M21 21l-4.35-4.35"></path>',
+    clock:
+      '<circle cx="12" cy="12" r="10"></circle><path d="M12 6v6l4 2"></path>',
+    flag:
+      '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><path d="M4 22v-7"></path>',
+    trendUp:
+      '<path d="M23 6l-9.5 9.5-5-5L1 18"></path><path d="M17 6h6v6"></path>',
+    trendDown:
+      '<path d="M23 18l-9.5-9.5-5 5L1 6"></path><path d="M17 18h6v-6"></path>',
+    alert:
+      '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><path d="M12 9v4M12 17h.01"></path>',
+    spark:
+      '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"></path>',
+    bot:
+      '<rect x="3" y="11" width="18" height="10" rx="2"></rect><circle cx="12" cy="5" r="2"></circle><path d="M12 7v4M8 16h.01M16 16h.01"></path>',
+    file:
+      '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path>',
+    chart: '<path d="M18 20V10M12 20V4M6 20v-6"></path>',
+    briefcase:
+      '<rect x="2" y="7" width="20" height="14" rx="2"></rect><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path>',
+    layers:
+      '<path d="M12 2L2 7l10 5 10-5-10-5z"></path><path d="M2 17l10 5 10-5M2 12l10 5 10-5"></path>',
+    repeat:
+      '<path d="M17 1l4 4-4 4"></path><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><path d="M7 23l-4-4 4-4"></path><path d="M21 13v2a4 4 0 0 1-4 4H3"></path>',
+    refresh:
+      '<path d="M23 4v6h-6"></path><path d="M1 20v-6h6"></path><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>',
+    info:
+      '<circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4M12 8h.01"></path>',
+    arrowRight: '<path d="M5 12h14M12 5l7 7-7 7"></path>',
+  };
+
+  var TEMPLATE_META = {
+    task: {
+      icon: "check",
+      desc: "Задача: название, описание, срок и ответственный.",
+    },
+    crm_activity: {
+      icon: "briefcase",
+      desc: "Звонок или встреча: компания, действие, сумма сделки.",
+    },
+    field_report: {
+      icon: "file",
+      desc: "Полевой отчёт: расходы, инциденты и заметки.",
+    },
+    shift_handover: {
+      icon: "repeat",
+      desc: "Передача смены: статус, оборудование, рекомендации.",
+    },
+    finance: {
+      icon: "finance",
+      desc: "Доходы и расходы: сумма, категория, контрагент, дата.",
+    },
+  };
+
+  var STATUS_META = {
+    open: { label: "Открыта", cls: "badge-accent" },
+    done: { label: "Выполнена", cls: "badge-success" },
+    cancelled: { label: "Отменена", cls: "badge-danger" },
+  };
+
+  var FIELD_LABELS = {
+    title: "Название",
+    description: "Описание",
+    due_at: "Срок",
+    assignee: "Ответственный",
+    company_name: "Компания",
+    contact_person: "Контакт",
+    next_action: "Следующее действие",
+    next_action_date: "Дата действия",
+    deal_value: "Сумма сделки",
+    sentiment: "Тон",
+    raw_notes: "Заметки",
+    report_type: "Тип отчёта",
+    expenses: "Расходы",
+    incidents: "Инциденты",
+    shift_status: "Статус смены",
+    equipment_issues: "Проблемы оборудования",
+    inventory_notes: "Заметки по инвентарю",
+    safety_incidents: "Инциденты безопасности",
+    next_shift_recommendations: "Рекомендации",
+    items: "Операции",
+    entry_type: "Тип",
+    amount: "Сумма",
+    currency: "Валюта",
+    category: "Категория",
+    vendor: "Контрагент",
+    payment_method: "Оплата",
+    object: "Объект",
+    occurred_at: "Дата",
+    priority: "Приоритет",
+  };
+
+  var VALUE_LABELS = {
+    income: "Доход",
+    expense: "Расход",
+    other: "Другое",
+    incident: "Инцидент",
+    positive: "Позитивный",
+    neutral: "Нейтральный",
+    negative: "Негативный",
+    completed_ok: "Завершена успешно",
+    completed_with_issues: "Завершена с замечаниями",
+    failed: "Не завершена",
+    unknown: "Неизвестно",
+    cash: "Наличные",
+    card: "Карта",
+    transfer: "Перевод",
+    low: "Низкий",
+    medium: "Средний",
+    high: "Высокий",
+    voice: "Голос",
+    text: "Текст",
+  };
+
+  var CURRENCY_SYMBOLS = { RUB: "₽", USD: "$", EUR: "€", KZT: "₸", BYN: "Br" };
+
+  var state = {
+    tab: "overview",
+    tasks: [],
+    total: 0,
+    user: null,
+    template: { current: "task", available: [] },
+    maxSettings: null,
+    maxSettingsLoaded: false,
+    loading: true,
+    search: "",
+    statusFilter: "all",
+    financeFilter: "all",
+    ws: null,
+    wsRetry: 0,
+    reloadTimer: null,
+    pendingDeleteId: null,
+  };
+
+  var view = document.getElementById("view");
+  var dialog = document.getElementById("task-dialog");
+  var taskForm = document.getElementById("task-form");
+  var confirmDialog = document.getElementById("confirm-dialog");
+  var toasts = document.getElementById("toasts");
+
+  /* ---------- Утилиты ---------- */
+
+  function ApiError(status, message) {
+    this.status = status;
+    this.message = message;
+  }
+  ApiError.prototype = Object.create(Error.prototype);
+
+  function icon(name, cls) {
+    var path = ICONS[name] || "";
+    return (
+      '<svg class="icon ' +
+      (cls || "") +
+      '" viewBox="0 0 24 24" aria-hidden="true">' +
+      path +
+      "</svg>"
+    );
+  }
+
+  function esc(value) {
+    return String(value === null || value === undefined ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  async function api(path, options) {
+    options = options || {};
+    var headers = Object.assign({}, options.headers || {});
+    if (options.body !== undefined && !headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
+    }
+    headers["Authorization"] = "Bearer " + localStorage.getItem(TOKEN_KEY);
+    var resp;
+    try {
+      resp = await fetch(path, Object.assign({}, options, { headers: headers }));
+    } catch (e) {
+      throw new ApiError(0, "Нет связи с сервером");
+    }
+    if (resp.status === 401) {
+      localStorage.removeItem(TOKEN_KEY);
+      window.location.href = "/login";
+      throw new ApiError(401, "Сессия истекла");
+    }
+    if (!resp.ok) {
+      var detail = "";
+      try {
+        var data = await resp.json();
+        detail = typeof data.detail === "string" ? data.detail : "";
+      } catch (e) {
+        /* ignore */
+      }
+      throw new ApiError(resp.status, detail || "Ошибка " + resp.status);
+    }
+    if (resp.status === 204) return null;
+    return resp.json();
+  }
+
+  function toast(message, type) {
+    if (!toasts) return;
+    type = type || "info";
+    var el = document.createElement("div");
+    el.className = "toast toast-" + type;
+    var iconName = type === "success" ? "check" : type === "error" ? "alert" : "spark";
+    el.innerHTML = icon(iconName) + "<span>" + esc(message) + "</span>";
+    toasts.appendChild(el);
+    setTimeout(function () {
+      el.classList.add("is-leaving");
+      setTimeout(function () {
+        if (el.parentNode) el.parentNode.removeChild(el);
+      }, 260);
+    }, 3400);
+  }
+
+  function handleError(err) {
+    if (err && err.status === 401) return;
+    var message = (err && err.message) || "Что-то пошло не так";
+    toast(message, "error");
+  }
+
+  function parseDate(value) {
+    if (!value) return null;
+    var date = new Date(value);
+    return isNaN(date.getTime()) ? null : date;
+  }
+
+  function formatDate(value, withTime) {
+    var date = parseDate(value);
+    if (!date) return "";
+    var now = new Date();
+    var options = { day: "numeric", month: "short" };
+    if (date.getFullYear() !== now.getFullYear()) options.year = "numeric";
+    if (withTime) {
+      options.hour = "2-digit";
+      options.minute = "2-digit";
+    }
+    return new Intl.DateTimeFormat("ru-RU", options).format(date);
+  }
+
+  function formatDateTime(value) {
+    return formatDate(value, true);
+  }
+
+  function formatNumber(value) {
+    var num = Number(value);
+    if (isNaN(num)) return esc(value);
+    return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(num);
+  }
+
+  function formatMoney(amount, currency) {
+    var num = Number(amount);
+    var code = currency || "RUB";
+    var symbol = CURRENCY_SYMBOLS[code] || code;
+    if (isNaN(num)) return esc(amount);
+    return formatNumber(num) + " " + symbol;
+  }
+
+  function formatFieldValue(key, value) {
+    if (value === null || value === undefined || value === "") return "—";
+    if (typeof value === "string" && (key.slice(-3) === "_at" || key.slice(-5) === "_date")) {
+      var date = parseDate(value);
+      if (date) return formatDateTime(date);
+    }
+    if (typeof value === "number" && (key === "amount" || key === "deal_value")) {
+      return formatNumber(value);
+    }
+    if (typeof value === "string" && VALUE_LABELS[value]) {
+      return VALUE_LABELS[value];
+    }
+    if (typeof value === "boolean") return value ? "Да" : "Нет";
+    return String(value);
+  }
+
+  function templateTitle(name) {
+    var available = (state.template && state.template.available) || [];
+    for (var i = 0; i < available.length; i += 1) {
+      if (available[i].name === name) return available[i].title_ru;
+    }
+    return name || "Задача";
+  }
+
+  function userLogin() {
+    if (!state.user) return "Аккаунт";
+    return state.user.email || "Аккаунт";
+  }
+
+  function isOverdue(task) {
+    if (task.status !== "open" || !task.due_at) return false;
+    var due = parseDate(task.due_at);
+    return !!due && due.getTime() < Date.now();
+  }
+
+  function financeEntries() {
+    var entries = [];
+    state.tasks.forEach(function (task) {
+      if (task.template_type !== "finance") return;
+      var data = task.extracted_data || {};
+      var items = Array.isArray(data.items) ? data.items : [];
+      items.forEach(function (item, index) {
+        entries.push({
+          key: task.id + "-" + index,
+          taskId: task.id,
+          entry_type: item.entry_type === "income" ? "income" : "expense",
+          amount: Number(item.amount) || 0,
+          currency: item.currency || "RUB",
+          category: item.category || "",
+          vendor: item.vendor || "",
+          description: item.description || "",
+          payment_method: item.payment_method || "",
+          object: item.object || "",
+          occurred_at: item.occurred_at || task.created_at,
+          taskTitle: task.title,
+        });
+      });
+    });
+    entries.sort(function (a, b) {
+      var da = parseDate(a.occurred_at);
+      var db = parseDate(b.occurred_at);
+      return (db ? db.getTime() : 0) - (da ? da.getTime() : 0);
+    });
+    return entries;
+  }
+
+  function financeSummary(entries) {
+    var income = 0;
+    var expense = 0;
+    entries.forEach(function (item) {
+      if (item.entry_type === "income") income += item.amount;
+      else expense += item.amount;
+    });
+    return { income: income, expense: expense, balance: income - expense };
+  }
+
+  /* ---------- Загрузка данных ---------- */
+
+  async function loadAll(silent) {
+    if (!silent) {
+      state.loading = true;
+      render();
+    }
+    try {
+      var results = await Promise.all([
+        api("/tasks?limit=200"),
+        api("/auth/me"),
+        api("/settings/template"),
+      ]);
+      state.tasks = results[0].items || [];
+      state.total = results[0].total || state.tasks.length;
+      state.user = results[1];
+      state.template = results[2];
+      state.loading = false;
+      renderUser();
+      render();
+    } catch (err) {
+      state.loading = false;
+      handleError(err);
+      render();
+    }
+  }
+
+  async function loadMaxSettings(force) {
+    if (state.maxSettingsLoaded && !force) return;
+    try {
+      state.maxSettings = await api("/settings/max");
+      state.maxSettingsLoaded = true;
+    } catch (err) {
+      handleError(err);
+    }
+  }
+
+  function scheduleReload() {
+    if (state.reloadTimer) clearTimeout(state.reloadTimer);
+    state.reloadTimer = setTimeout(function () {
+      state.reloadTimer = null;
+      loadAll(true);
+    }, 450);
+  }
+
+  /* ---------- WebSocket ---------- */
+
+  function setLive(online) {
+    var pill = document.getElementById("live-pill");
+    var text = document.getElementById("live-text");
+    if (!pill) return;
+    pill.classList.toggle("is-offline", !online);
+    if (text) text.textContent = online ? "Онлайн" : "Переподключение";
+  }
+
+  function connectWs() {
+    var token = localStorage.getItem(TOKEN_KEY);
+    if (!token) return;
+    var proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    var url =
+      proto +
+      "//" +
+      window.location.host +
+      "/ws/tasks?token=" +
+      encodeURIComponent(token);
+    var ws;
+    try {
+      ws = new WebSocket(url);
+    } catch (e) {
+      scheduleReconnect();
+      return;
+    }
+    state.ws = ws;
+    ws.onopen = function () {
+      state.wsRetry = 0;
+      setLive(true);
+    };
+    ws.onclose = function () {
+      if (state.ws === ws) state.ws = null;
+      setLive(false);
+      scheduleReconnect();
+    };
+    ws.onerror = function () {
+      try {
+        ws.close();
+      } catch (e) {
+        /* ignore */
+      }
+    };
+    ws.onmessage = function (event) {
+      try {
+        var payload = JSON.parse(event.data);
+        if (payload && payload.event) scheduleReload();
+      } catch (e) {
+        /* ignore */
+      }
+    };
+  }
+
+  function scheduleReconnect() {
+    state.wsRetry = Math.min(state.wsRetry + 1, 5);
+    var delay = Math.min(1000 * Math.pow(2, state.wsRetry - 1), 15000);
+    setTimeout(connectWs, delay);
+  }
+
+  /* ---------- Навигация и шапка ---------- */
+
+  function tabFromLocation() {
+    var hash = (window.location.hash || "").replace("#", "");
+    if (TABS.indexOf(hash) !== -1) return hash;
+    if (window.location.pathname.indexOf("/portal/tasks") === 0) return "tasks";
+    return "overview";
+  }
+
+  function setTab(tab) {
+    if (TABS.indexOf(tab) === -1) tab = "overview";
+    state.tab = tab;
+    if (window.location.hash !== "#" + tab) {
+      window.location.hash = tab;
+    } else {
+      render();
+    }
+  }
+
+  function renderUser() {
+    var login = userLogin();
+    var nameEl = document.getElementById("user-name");
+    var avatar = document.getElementById("user-avatar");
+    if (nameEl) nameEl.textContent = login;
+    if (avatar) {
+      var letter = login.replace(/^max/i, "").charAt(0) || login.charAt(0) || "?";
+      avatar.textContent = letter.toUpperCase();
+    }
+  }
+
+  function renderNav() {
+    var items = document.querySelectorAll(".nav-item[data-tab]");
+    for (var i = 0; i < items.length; i += 1) {
+      items[i].classList.toggle(
+        "is-active",
+        items[i].getAttribute("data-tab") === state.tab
+      );
+    }
+    var counter = document.getElementById("nav-tasks-count");
+    if (counter) {
+      var open = state.tasks.filter(function (t) {
+        return t.status === "open";
+      }).length;
+      counter.textContent = open;
+    }
+  }
+
+  /* ---------- Общие фрагменты ---------- */
+
+  function emptyState(iconName, title, text, actionHtml) {
+    return (
+      '<div class="empty-state">' +
+      '<span class="empty-icon">' +
+      icon(iconName, "icon-xl") +
+      "</span>" +
+      "<h3>" +
+      esc(title) +
+      "</h3>" +
+      "<p>" +
+      esc(text) +
+      "</p>" +
+      (actionHtml || "") +
+      "</div>"
+    );
+  }
+
+  function skeletonView() {
+    return (
+      '<div class="kpi-grid">' +
+      '<div class="skeleton" style="height:112px"></div>'.repeat(4) +
+      "</div>" +
+      '<div class="skeleton" style="height:240px"></div>' +
+      '<div class="skeleton" style="height:180px"></div>'
+    );
+  }
+
+  function renderValue(key, value) {
+    if (value === null || value === undefined || value === "") return "—";
+    if (Array.isArray(value)) {
+      if (!value.length) return "—";
+      var hasObjects = value.some(function (v) {
+        return v !== null && typeof v === "object";
+      });
+      if (hasObjects) {
+        return '<code class="json-block">' + esc(JSON.stringify(value, null, 2)) + "</code>";
+      }
+      return (
+        '<div class="chips">' +
+        value
+          .map(function (v) {
+            return '<span class="badge">' + esc(formatFieldValue(key, v)) + "</span>";
+          })
+          .join("") +
+        "</div>"
+      );
+    }
+    if (typeof value === "object") {
+      return '<code class="json-block">' + esc(JSON.stringify(value, null, 2)) + "</code>";
+    }
+    return esc(formatFieldValue(key, value));
+  }
+
+  function renderFinanceTable(items) {
+    var rows = items
+      .map(function (item) {
+        var type = item.entry_type === "income" ? "income" : "expense";
+        var occurred = item.occurred_at ? formatDateTime(item.occurred_at) : "";
+        return (
+          "<tr>" +
+          "<td>" +
+          (type === "income"
+            ? '<span class="badge badge-success">Доход</span>'
+            : '<span class="badge badge-danger">Расход</span>') +
+          "</td>" +
+          '<td class="num ' +
+          type +
+          '">' +
+          esc(formatMoney(item.amount, item.currency)) +
+          "</td>" +
+          "<td>" +
+          esc(item.category || "—") +
+          "</td>" +
+          "<td>" +
+          esc(item.vendor || "—") +
+          "</td>" +
+          "<td>" +
+          (occurred ? esc(occurred) : "—") +
+          "</td>" +
+          "</tr>"
+        );
+      })
+      .join("");
+    return (
+      '<div class="table-wrap"><table class="table"><thead><tr>' +
+      "<th>Тип</th><th>Сумма</th><th>Категория</th><th>Контрагент</th><th>Дата</th>" +
+      "</tr></thead><tbody>" +
+      rows +
+      "</tbody></table></div>"
+    );
+  }
+
+  function renderExtracted(task) {
+    var data = task.extracted_data;
+    if (!data || typeof data !== "object") return "";
+    var isFinance = task.template_type === "finance";
+    var items = isFinance && Array.isArray(data.items) ? data.items : null;
+    var keys = Object.keys(data).filter(function (key) {
+      if (key === "items" && isFinance) return false;
+      var value = data[key];
+      if (value === null || value === undefined || value === "") return false;
+      if (Array.isArray(value) && !value.length) return false;
+      return true;
+    });
+
+    var parts = [];
+    if (items && items.length) {
+      parts.push(renderFinanceTable(items));
+    }
+    if (keys.length) {
+      parts.push(
+        '<div class="kv-grid">' +
+          keys
+            .map(function (key) {
+              return (
+                '<div class="kv"><dt>' +
+                esc(FIELD_LABELS[key] || key) +
+                "</dt><dd>" +
+                renderValue(key, data[key]) +
+                "</dd></div>"
+              );
+            })
+            .join("") +
+          "</div>"
+      );
+    }
+    if (!parts.length) return "";
+    return (
+      '<details class="task-details"><summary>Подробности</summary>' +
+      parts.join("") +
+      "</details>"
+    );
+  }
+
+  function renderTaskCard(task, compact) {
+    var status = STATUS_META[task.status] || { label: task.status, cls: "" };
+    var tplTitle = templateTitle(task.template_type);
+    var due = task.due_at ? formatDate(task.due_at, true) : "";
+    var overdue = isOverdue(task);
+    var source = task.source === "voice" ? "Голос" : "Текст";
+    var sourceIcon = task.source === "voice" ? "mic" : "edit";
+    var checkIcon = task.status === "done" ? "check" : task.status === "cancelled" ? "x" : "";
+    var desc = task.description
+      ? '<div class="task-desc">' + esc(task.description) + "</div>"
+      : "";
+    var metaParts = [];
+    if (due) {
+      metaParts.push(
+        '<span class="due ' +
+          (overdue ? "is-overdue" : "") +
+          '">' +
+          icon("calendar") +
+          (overdue ? "Просрочено: " : "Срок: ") +
+          esc(due) +
+          "</span>"
+      );
+    }
+    if (task.assignee) {
+      metaParts.push("<span>" + icon("user") + esc(task.assignee) + "</span>");
+    }
+    metaParts.push(
+      "<span>" + icon(sourceIcon) + esc(source) + "</span>"
+    );
+    if (!compact) {
+      metaParts.push(
+        "<span>" + icon("clock") + esc(formatDate(task.created_at, true)) + "</span>"
+      );
+    }
+
+    if (compact) {
+      return (
+        '<div class="compact-row">' +
+        '<span class="row-icon">' +
+        icon(task.source === "voice" ? "mic" : "check") +
+        "</span>" +
+        '<div class="row-main">' +
+        '<div class="row-title">' +
+        esc(task.title) +
+        "</div>" +
+        '<div class="row-sub">' +
+        esc(tplTitle) +
+        (due ? " · " + esc(due) : "") +
+        "</div>" +
+        "</div>" +
+        '<span class="badge ' +
+        status.cls +
+        '">' +
+        esc(status.label) +
+        "</span>" +
+        "</div>"
+      );
+    }
+
+    return (
+      '<article class="card task-card is-' +
+      esc(task.status) +
+      '" data-task-id="' +
+      task.id +
+      '">' +
+      '<button class="task-check" type="button" data-action="toggle" data-id="' +
+      task.id +
+      '" aria-label="Переключить статус" title="Переключить статус">' +
+      (checkIcon ? icon(checkIcon) : "") +
+      "</button>" +
+      '<div class="task-main">' +
+      '<div class="task-head">' +
+      '<div class="task-title">' +
+      esc(task.title) +
+      "</div>" +
+      '<span class="badge badge-accent">' +
+      esc(tplTitle) +
+      "</span>" +
+      '<span class="badge ' +
+      status.cls +
+      '">' +
+      esc(status.label) +
+      "</span>" +
+      "</div>" +
+      desc +
+      '<div class="task-meta">' +
+      metaParts.join("") +
+      "</div>" +
+      renderExtracted(task) +
+      "</div>" +
+      '<div class="task-actions">' +
+      '<button class="btn btn-icon" type="button" data-action="edit" data-id="' +
+      task.id +
+      '" aria-label="Редактировать" title="Редактировать">' +
+      icon("edit") +
+      "</button>" +
+      '<button class="btn btn-icon" type="button" data-action="delete" data-id="' +
+      task.id +
+      '" aria-label="Удалить" title="Удалить">' +
+      icon("trash") +
+      "</button>" +
+      "</div>" +
+      "</article>"
+    );
+  }
+
+  /* ---------- Вкладка «Обзор» ---------- */
+
+  function renderOverview() {
+    var tasks = state.tasks;
+    var open = tasks.filter(function (t) {
+      return t.status === "open";
+    });
+    var done = tasks.filter(function (t) {
+      return t.status === "done";
+    });
+    var overdue = tasks.filter(isOverdue);
+    var entries = financeEntries();
+    var summary = financeSummary(entries);
+    var recent = tasks.slice(0, 5);
+    var currentTpl = state.template.current || "task";
+    var tplMeta = TEMPLATE_META[currentTpl] || { icon: "layers", desc: "" };
+    var tplTitle = templateTitle(currentTpl);
+
+    var recentHtml = recent.length
+      ? '<div class="compact-list">' +
+        recent
+          .map(function (task) {
+            return renderTaskCard(task, true);
+          })
+          .join("") +
+        "</div>"
+      : emptyState(
+          "inbox",
+          "Задач пока нет",
+          "Отправьте голосовое или текст боту «Слово в дело» в MAX — задача появится здесь.",
+          '<button class="btn btn-primary" type="button" data-action="add-task">' +
+            icon("plus") +
+            "Новая задача</button>"
+        );
+
+    var financeRecent = entries.slice(0, 4);
+    var financeHtml = financeRecent.length
+      ? '<div class="compact-list">' +
+        financeRecent
+          .map(function (item) {
+            return (
+              '<div class="compact-row">' +
+              '<span class="row-icon">' +
+              icon(item.entry_type === "income" ? "trendUp" : "trendDown") +
+              "</span>" +
+              '<div class="row-main">' +
+              '<div class="row-title">' +
+              esc(item.category || item.vendor || item.description || "Операция") +
+              "</div>" +
+              '<div class="row-sub">' +
+              esc(item.vendor || item.taskTitle || "") +
+              (item.occurred_at ? " · " + esc(formatDate(item.occurred_at)) : "") +
+              "</div>" +
+              "</div>" +
+              '<span class="row-amount ' +
+              item.entry_type +
+              '">' +
+              (item.entry_type === "income" ? "+" : "−") +
+              esc(formatMoney(item.amount, item.currency)) +
+              "</span>" +
+              "</div>"
+            );
+          })
+          .join("") +
+        "</div>"
+      : emptyState(
+          "finance",
+          "Операций пока нет",
+          "Отправьте боту голосовое про доход или расход — операция появится в разделе «Финансы»."
+        );
+
+    return (
+      '<section class="hero">' +
+      "<div>" +
+      "<h2>Здравствуйте, " +
+      esc(userLogin()) +
+      "!</h2>" +
+      "<p>Голосовые сообщения из MAX-бота превращаются в задачи и финансовые операции. Сейчас в работе " +
+      open.length +
+      " " +
+      plural(open.length, "задача", "задачи", "задач") +
+      ".</p>" +
+      "</div>" +
+      '<div class="hero-actions">' +
+      '<button class="btn btn-primary" type="button" data-action="add-task">' +
+      icon("plus") +
+      "Новая задача</button>" +
+      '<button class="btn btn-secondary" type="button" data-action="go-tasks">' +
+      "Все задачи" +
+      icon("arrowRight") +
+      "</button>" +
+      "</div>" +
+      "</section>" +
+
+      '<div class="kpi-grid">' +
+      kpi("inbox", "Всего задач", state.total || tasks.length, "", "Все источники") +
+      kpi("clock", "В работе", open.length, "", "Открытые задачи") +
+      kpi("check", "Выполнено", done.length, "success", "Закрытые задачи") +
+      kpi(
+        "alert",
+        "Просрочено",
+        overdue.length,
+        overdue.length ? "danger" : "",
+        "Срок уже прошёл"
+      ) +
+      "</div>" +
+
+      '<div class="dash-grid">' +
+      '<div class="stack">' +
+      '<div class="card card-pad">' +
+      '<div class="card-head"><div><div class="card-title">Последние задачи</div>' +
+      '<div class="card-subtitle">Обновляются в реальном времени</div></div>' +
+      '<button class="btn btn-ghost btn-sm" type="button" data-action="go-tasks">Все</button></div>' +
+      recentHtml +
+      "</div>" +
+      "</div>" +
+
+      '<div class="stack">' +
+      '<div class="card card-pad">' +
+      '<div class="card-head"><div><div class="card-title">Финансы</div>' +
+      '<div class="card-subtitle">Баланс: ' +
+      esc(formatMoney(summary.balance, "RUB")) +
+      "</div></div>" +
+      '<button class="btn btn-ghost btn-sm" type="button" data-action="go-finance">Все</button></div>' +
+      '<div class="kpi-grid" style="grid-template-columns:1fr 1fr;margin-bottom:.85rem">' +
+      '<div class="kv"><dt>Доходы</dt><dd style="color:var(--success);font-weight:700">' +
+      esc(formatMoney(summary.income, "RUB")) +
+      "</dd></div>" +
+      '<div class="kv"><dt>Расходы</dt><dd style="color:var(--danger);font-weight:700">' +
+      esc(formatMoney(summary.expense, "RUB")) +
+      "</dd></div>" +
+      "</div>" +
+      financeHtml +
+      "</div>" +
+
+      '<div class="card card-pad">' +
+      '<div class="card-head"><div><div class="card-title">Шаблон извлечения</div>' +
+      '<div class="card-subtitle">Что бот извлекает из сообщений</div></div></div>' +
+      '<div class="compact-row" style="padding:0">' +
+      '<span class="row-icon">' +
+      icon(tplMeta.icon) +
+      "</span>" +
+      '<div class="row-main"><div class="row-title">' +
+      esc(tplTitle) +
+      "</div>" +
+      '<div class="row-sub">' +
+      esc(tplMeta.desc) +
+      "</div></div>" +
+      '<button class="btn btn-secondary btn-sm" type="button" data-action="go-settings">Изменить</button>' +
+      "</div>" +
+      "</div>" +
+      "</div>" +
+      "</div>"
+    );
+  }
+
+  function kpi(iconName, label, value, tone, hint) {
+    return (
+      '<div class="card kpi">' +
+      '<div class="kpi-top"><span class="kpi-label">' +
+      esc(label) +
+      '</span><span class="kpi-icon ' +
+      (tone || "") +
+      '">' +
+      icon(iconName) +
+      "</span></div>" +
+      '<div class="kpi-value ' +
+      (tone || "") +
+      '">' +
+      esc(value) +
+      "</div>" +
+      '<div class="kpi-hint">' +
+      esc(hint || "") +
+      "</div>" +
+      "</div>"
+    );
+  }
+
+  function plural(n, one, few, many) {
+    var mod10 = n % 10;
+    var mod100 = n % 100;
+    if (mod10 === 1 && mod100 !== 11) return one;
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return few;
+    return many;
+  }
+
+  /* ---------- Вкладка «Задачи» ---------- */
+
+  function filteredTasks() {
+    var query = state.search.trim().toLowerCase();
+    return state.tasks.filter(function (task) {
+      if (state.statusFilter !== "all" && task.status !== state.statusFilter) {
+        return false;
+      }
+      if (!query) return true;
+      var haystack = [
+        task.title,
+        task.description || "",
+        task.assignee || "",
+        templateTitle(task.template_type),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.indexOf(query) !== -1;
+    });
+  }
+
+  function statusCount(status) {
+    if (status === "all") return state.tasks.length;
+    return state.tasks.filter(function (t) {
+      return t.status === status;
+    }).length;
+  }
+
+  function renderTasks() {
+    var filtered = filteredTasks();
+    var filters = [
+      ["all", "Все"],
+      ["open", "Открытые"],
+      ["done", "Выполненные"],
+      ["cancelled", "Отменённые"],
+    ];
+    var segmented =
+      '<div class="segmented" role="tablist">' +
+      filters
+        .map(function (pair) {
+          var active = state.statusFilter === pair[0] ? " is-active" : "";
+          return (
+            '<button type="button" class="' +
+            active.trim() +
+            '" data-action="status-filter" data-status="' +
+            pair[0] +
+            '">' +
+            pair[1] +
+            ' <span class="count">' +
+            statusCount(pair[0]) +
+            "</span></button>"
+          );
+        })
+        .join("") +
+      "</div>";
+
+    var listHtml = filtered.length
+      ? '<div class="task-list">' +
+        filtered
+          .map(function (task) {
+            return renderTaskCard(task, false);
+          })
+          .join("") +
+        "</div>"
+      : emptyState(
+          state.tasks.length ? "search" : "inbox",
+          state.tasks.length ? "Ничего не найдено" : "Задач пока нет",
+          state.tasks.length
+            ? "Попробуйте изменить поиск или фильтр по статусу."
+            : "Отправьте голосовое или текст боту «Слово в дело» в MAX — задача появится здесь.",
+          '<button class="btn btn-primary" type="button" data-action="add-task">' +
+            icon("plus") +
+            "Новая задача</button>"
+        );
+
+    return (
+      '<div class="card toolbar">' +
+      '<div class="input-wrap search">' +
+      icon("search") +
+      '<input class="input" type="search" id="task-search" placeholder="Поиск по задачам..." value="' +
+      esc(state.search) +
+      '" aria-label="Поиск по задачам">' +
+      "</div>" +
+      segmented +
+      '<div class="toolbar-spacer"></div>' +
+      '<button class="btn btn-icon" type="button" data-action="refresh" aria-label="Обновить" title="Обновить">' +
+      icon("refresh") +
+      "</button>" +
+      "</div>" +
+      listHtml
+    );
+  }
+
+  /* ---------- Вкладка «Финансы» ---------- */
+
+  function renderFinance() {
+    var entries = financeEntries();
+    var summary = financeSummary(entries);
+    var filtered = entries.filter(function (item) {
+      if (state.financeFilter === "all") return true;
+      return item.entry_type === state.financeFilter;
+    });
+
+    var filters = [
+      ["all", "Все"],
+      ["income", "Доходы"],
+      ["expense", "Расходы"],
+    ];
+    var segmented =
+      '<div class="segmented" role="tablist">' +
+      filters
+        .map(function (pair) {
+          var active = state.financeFilter === pair[0] ? " is-active" : "";
+          var count = entries.filter(function (item) {
+            return pair[0] === "all" || item.entry_type === pair[0];
+          }).length;
+          return (
+            '<button type="button" class="' +
+            active.trim() +
+            '" data-action="finance-filter" data-filter="' +
+            pair[0] +
+            '">' +
+            pair[1] +
+            ' <span class="count">' +
+            count +
+            "</span></button>"
+          );
+        })
+        .join("") +
+      "</div>";
+
+    var tableHtml = filtered.length
+      ? '<div class="table-wrap"><table class="table"><thead><tr>' +
+        "<th>Дата</th><th>Тип</th><th>Категория</th><th>Контрагент</th>" +
+        "<th>Описание</th><th>Оплата</th><th>Сумма</th>" +
+        "</tr></thead><tbody>" +
+        filtered
+          .map(function (item) {
+            return (
+              "<tr>" +
+              '<td class="muted">' +
+              (item.occurred_at ? esc(formatDate(item.occurred_at)) : "—") +
+              "</td>" +
+              "<td>" +
+              (item.entry_type === "income"
+                ? '<span class="badge badge-success">Доход</span>'
+                : '<span class="badge badge-danger">Расход</span>') +
+              "</td>" +
+              "<td>" +
+              esc(item.category || "—") +
+              "</td>" +
+              "<td>" +
+              esc(item.vendor || "—") +
+              "</td>" +
+              '<td class="muted">' +
+              esc(item.description || item.taskTitle || "—") +
+              "</td>" +
+              "<td>" +
+              esc(item.payment_method ? formatFieldValue("payment_method", item.payment_method) : "—") +
+              "</td>" +
+              '<td class="num ' +
+              item.entry_type +
+              '">' +
+              (item.entry_type === "income" ? "+" : "−") +
+              esc(formatMoney(item.amount, item.currency)) +
+              "</td>" +
+              "</tr>"
+            );
+          })
+          .join("") +
+        "</tbody></table></div>" +
+        '<div class="table-foot">' +
+        "<span>Доходы: <span class=\"sum income\">" +
+        esc(formatMoney(summary.income, "RUB")) +
+        "</span></span>" +
+        "<span>Расходы: <span class=\"sum expense\">" +
+        esc(formatMoney(summary.expense, "RUB")) +
+        "</span></span>" +
+        "<span>Баланс: <span class=\"sum\">" +
+        esc(formatMoney(summary.balance, "RUB")) +
+        "</span></span>" +
+        "</div>"
+      : emptyState(
+          "finance",
+          "Операций пока нет",
+          "Отправьте боту «Слово в дело» голосовое сообщение про доход или расход — например, «Потратил 3500 рублей на материалы»."
+        );
+
+    return (
+      '<div class="kpi-grid">' +
+      kpi("trendUp", "Доходы", formatMoney(summary.income, "RUB"), "success", "По всем операциям") +
+      kpi("trendDown", "Расходы", formatMoney(summary.expense, "RUB"), "danger", "По всем операциям") +
+      kpi(
+        "finance",
+        "Баланс",
+        formatMoney(summary.balance, "RUB"),
+        summary.balance < 0 ? "danger" : "",
+        "Доходы минус расходы"
+      ) +
+      "</div>" +
+      '<div class="card card-pad">' +
+      '<div class="card-head"><div><div class="card-title">Операции</div>' +
+      '<div class="card-subtitle">Извлечены из сообщений с шаблоном «Финансы»</div></div>' +
+      segmented +
+      "</div>" +
+      tableHtml +
+      "</div>"
+    );
+  }
+
+  /* ---------- Вкладка «Настройки» ---------- */
+
+  function renderSettings() {
+    var available = (state.template && state.template.available) || [];
+    var current = state.template.current || "task";
+    var templateCards = available
+      .map(function (tpl) {
+        var meta = TEMPLATE_META[tpl.name] || { icon: "layers", desc: "" };
+        var active = tpl.name === current;
+        return (
+          '<button type="button" class="template-card ' +
+          (active ? "is-active" : "") +
+          '" data-action="select-template" data-template="' +
+          esc(tpl.name) +
+          '">' +
+          '<span class="tpl-check">' +
+          icon("check") +
+          "</span>" +
+          '<span class="tpl-icon">' +
+          icon(meta.icon) +
+          "</span>" +
+          '<span class="tpl-title">' +
+          esc(tpl.title_ru) +
+          "</span>" +
+          '<span class="tpl-desc">' +
+          esc(meta.desc) +
+          "</span>" +
+          "</button>"
+        );
+      })
+      .join("");
+
+    var maxSettings = state.maxSettings || {};
+    var botStatus = maxSettings.is_active
+      ? '<span class="badge badge-success">Подключён</span>'
+      : '<span class="badge">Не подключён</span>';
+    var hasToken = maxSettings.has_token
+      ? '<span class="badge badge-success">Сохранён</span>'
+      : '<span class="badge">Нет</span>';
+
+    var user = state.user || {};
+    var createdAt = user.created_at ? formatDateTime(user.created_at) : "—";
+
+    return (
+      '<div class="dash-grid">' +
+      '<div class="stack">' +
+      '<div class="card card-pad">' +
+      '<div class="card-head"><div><div class="card-title">Шаблон извлечения</div>' +
+      '<div class="card-subtitle">Что именно бот извлекает из каждого сообщения</div></div></div>' +
+      '<div class="settings-grid">' +
+      (templateCards ||
+        emptyState("layers", "Шаблоны недоступны", "Не удалось загрузить список шаблонов.")) +
+      "</div>" +
+      "</div>" +
+
+      '<div class="card card-pad">' +
+      '<div class="card-head"><div><div class="card-title">MAX-бот</div>' +
+      '<div class="card-subtitle">Основной бот «Слово в дело» подключён на уровне сервера</div></div></div>' +
+      '<div class="info-list">' +
+      '<div class="info-row"><span class="label">Собственный бот</span><span class="value">' +
+      botStatus +
+      "</span></div>" +
+      '<div class="info-row"><span class="label">Токен</span><span class="value">' +
+      hasToken +
+      "</span></div>" +
+      (maxSettings.max_bot_id
+        ? '<div class="info-row"><span class="label">ID бота</span><span class="value mono">' +
+          esc(maxSettings.max_bot_id) +
+          "</span></div>"
+        : "") +
+      "</div>" +
+      '<div class="auth-hint" style="margin-top:.9rem">' +
+      icon("info") +
+      "<div>Чтобы пользоваться ботом, просто напишите <code>/start</code> боту «Слово в дело» в MAX. Подключать собственного бота необязательно.</div>" +
+      "</div>" +
+      "</div>" +
+      "</div>" +
+
+      '<div class="stack">' +
+      '<div class="card card-pad">' +
+      '<div class="card-head"><div><div class="card-title">Аккаунт</div>' +
+      '<div class="card-subtitle">Вход на портал</div></div></div>' +
+      '<div class="info-list">' +
+      '<div class="info-row"><span class="label">Логин</span><span class="value mono">' +
+      esc(user.email || "—") +
+      "</span></div>" +
+      '<div class="info-row"><span class="label">Создан</span><span class="value">' +
+      esc(createdAt) +
+      "</span></div>" +
+      '<div class="info-row"><span class="label">ID</span><span class="value mono">' +
+      esc(user.id !== undefined ? user.id : "—") +
+      "</span></div>" +
+      "</div>" +
+      '<div class="auth-hint" style="margin-top:.9rem">' +
+      icon("bot") +
+      "<div>Управление аккаунтом — в чате с ботом: <code>/account</code>, <code>/reset_password</code>, <code>/delete</code>.</div>" +
+      "</div>" +
+      '<button class="btn btn-danger btn-block" type="button" data-action="logout" style="margin-top:.9rem">' +
+      icon("logout") +
+      "Выйти из аккаунта</button>" +
+      "</div>" +
+
+      '<div class="card card-pad">' +
+      '<div class="card-head"><div><div class="card-title">Свой MAX-бот</div>' +
+      '<div class="card-subtitle">Необязательно: личный бот вместо общего</div></div></div>' +
+      '<form id="max-bot-form" class="auth-form" autocomplete="off">' +
+      '<label class="field"><span>Токен бота</span>' +
+      '<input class="input" type="password" name="bot_token" placeholder="Вставьте токен из MAX для бизнеса" required></label>' +
+      '<label class="field"><span>Секрет webhook</span>' +
+      '<input class="input" type="text" name="webhook_secret" placeholder="5–256 символов: латиница, цифры, _ и -" required pattern="[A-Za-z0-9_\\-]{5,256}"></label>' +
+      '<button class="btn btn-secondary btn-block" type="submit" id="max-bot-submit">' +
+      '<span class="spinner" aria-hidden="true"></span><span class="btn-label">Сохранить бота</span></button>' +
+      "</form>" +
+      "</div>" +
+      "</div>" +
+      "</div>"
+    );
+  }
+
+  /* ---------- Рендер ---------- */
+
+  function render() {
+    renderNav();
+    var meta = TAB_META[state.tab] || TAB_META.overview;
+    var titleEl = document.getElementById("page-title");
+    var subtitleEl = document.getElementById("page-subtitle");
+    if (titleEl) titleEl.textContent = meta.title;
+    if (subtitleEl) subtitleEl.textContent = meta.subtitle;
+    document.title = meta.title + " — Слово в дело";
+
+    if (!view) return;
+    if (state.loading) {
+      view.innerHTML = skeletonView();
+      return;
+    }
+    if (state.tab === "overview") view.innerHTML = renderOverview();
+    else if (state.tab === "tasks") view.innerHTML = renderTasks();
+    else if (state.tab === "finance") view.innerHTML = renderFinance();
+    else view.innerHTML = renderSettings();
+
+    if (state.tab === "settings" && !state.maxSettingsLoaded) {
+      loadMaxSettings().then(function () {
+        if (state.tab === "settings") view.innerHTML = renderSettings();
+      });
+    }
+  }
+
+  /* ---------- Диалоги ---------- */
+
+  function openTaskDialog(task) {
+    if (!dialog || !taskForm) return;
+    var titleEl = document.getElementById("task-dialog-title");
+    taskForm.reset();
+    var errorEl = document.getElementById("task-error");
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.classList.remove("is-visible");
+    }
+    if (task) {
+      if (titleEl) titleEl.textContent = "Редактировать задачу";
+      taskForm.id.value = task.id;
+      taskForm.title.value = task.title || "";
+      taskForm.description.value = task.description || "";
+      taskForm.assignee.value = task.assignee || "";
+      taskForm.status.value = task.status || "open";
+      if (task.due_at) {
+        var date = parseDate(task.due_at);
+        if (date) {
+          var local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+          taskForm.due_at.value = local.toISOString().slice(0, 16);
+        }
+      }
+    } else {
+      if (titleEl) titleEl.textContent = "Новая задача";
+      taskForm.id.value = "";
+      taskForm.status.value = "open";
+    }
+    dialog.showModal();
+    setTimeout(function () {
+      taskForm.title.focus();
+    }, 40);
+  }
+
+  function closeTaskDialog() {
+    if (dialog && dialog.open) dialog.close();
+  }
+
+  async function submitTaskForm(event) {
+    event.preventDefault();
+    var errorEl = document.getElementById("task-error");
+    var submit = document.getElementById("task-submit");
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.classList.remove("is-visible");
+    }
+    var id = taskForm.id.value;
+    var title = taskForm.title.value.trim();
+    if (!title) {
+      if (errorEl) {
+        errorEl.textContent = "Введите название задачи";
+        errorEl.classList.add("is-visible");
+      }
+      return;
+    }
+    var dueValue = taskForm.due_at.value;
+    var dueIso = dueValue ? new Date(dueValue).toISOString() : null;
+    var payload = {
+      title: title,
+      description: taskForm.description.value.trim() || null,
+      due_at: dueIso,
+      assignee: taskForm.assignee.value.trim() || null,
+    };
+    if (submit) submit.setAttribute("aria-busy", "true");
+    try {
+      if (id) {
+        payload.status = taskForm.status.value;
+        await api("/tasks/" + id, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+        toast("Задача обновлена", "success");
+      } else {
+        payload.source = "text";
+        await api("/tasks", { method: "POST", body: JSON.stringify(payload) });
+        toast("Задача создана", "success");
+      }
+      closeTaskDialog();
+      await loadAll(true);
+    } catch (err) {
+      if (errorEl) {
+        errorEl.textContent = err.message || "Не удалось сохранить задачу";
+        errorEl.classList.add("is-visible");
+      }
+    } finally {
+      if (submit) submit.removeAttribute("aria-busy");
+    }
+  }
+
+  function askDelete(id) {
+    var task = state.tasks.find(function (t) {
+      return t.id === id;
+    });
+    if (!task) return;
+    state.pendingDeleteId = id;
+    var text = document.getElementById("confirm-text");
+    if (text) {
+      text.textContent =
+        "Задача «" + task.title + "» будет отменена и останется в архиве. Продолжить?";
+    }
+    if (confirmDialog) confirmDialog.showModal();
+  }
+
+  async function confirmDelete() {
+    var id = state.pendingDeleteId;
+    state.pendingDeleteId = null;
+    if (confirmDialog && confirmDialog.open) confirmDialog.close();
+    if (!id) return;
+    try {
+      await api("/tasks/" + id, { method: "DELETE" });
+      toast("Задача отменена", "success");
+      await loadAll(true);
+    } catch (err) {
+      handleError(err);
+    }
+  }
+
+  /* ---------- Действия ---------- */
+
+  async function toggleTask(id) {
+    var task = state.tasks.find(function (t) {
+      return t.id === id;
+    });
+    if (!task) return;
+    var next = task.status === "done" ? "open" : "done";
+    try {
+      await api("/tasks/" + id, {
+        method: "PATCH",
+        body: JSON.stringify({ status: next }),
+      });
+      task.status = next;
+      render();
+      toast(next === "done" ? "Задача выполнена" : "Задача возвращена в работу", "success");
+    } catch (err) {
+      handleError(err);
+    }
+  }
+
+  async function selectTemplate(name) {
+    if (!name || name === state.template.current) return;
+    try {
+      await api("/settings/template", {
+        method: "PUT",
+        body: JSON.stringify({ template: name }),
+      });
+      state.template.current = name;
+      render();
+      toast("Шаблон извлечения изменён: " + templateTitle(name), "success");
+    } catch (err) {
+      handleError(err);
+    }
+  }
+
+  async function submitMaxBotForm(event) {
+    event.preventDefault();
+    var form = event.target;
+    var submit = document.getElementById("max-bot-submit");
+    var botToken = form.bot_token.value.trim();
+    var secret = form.webhook_secret.value.trim();
+    if (!botToken || !secret) return;
+    if (submit) submit.setAttribute("aria-busy", "true");
+    try {
+      await api("/settings/max", {
+        method: "PUT",
+        body: JSON.stringify({ bot_token: botToken, webhook_secret: secret }),
+      });
+      form.reset();
+      await loadMaxSettings(true);
+      if (state.tab === "settings") view.innerHTML = renderSettings();
+      toast("Собственный бот подключён", "success");
+    } catch (err) {
+      toast(err.message || "Не удалось подключить бота", "error");
+    } finally {
+      if (submit) submit.removeAttribute("aria-busy");
+    }
+  }
+
+  function logout() {
+    localStorage.removeItem(TOKEN_KEY);
+    window.location.href = "/login";
+  }
+
+  /* ---------- События ---------- */
+
+  function onViewClick(event) {
+    var target = event.target.closest("[data-action]");
+    if (!target) return;
+    var action = target.getAttribute("data-action");
+    var id = target.getAttribute("data-id");
+    if (action === "add-task") {
+      openTaskDialog(null);
+    } else if (action === "edit") {
+      var task = state.tasks.find(function (t) {
+        return t.id === Number(id);
+      });
+      if (task) openTaskDialog(task);
+    } else if (action === "delete") {
+      askDelete(Number(id));
+    } else if (action === "toggle") {
+      toggleTask(Number(id));
+    } else if (action === "status-filter") {
+      state.statusFilter = target.getAttribute("data-status") || "all";
+      render();
+    } else if (action === "finance-filter") {
+      state.financeFilter = target.getAttribute("data-filter") || "all";
+      render();
+    } else if (action === "select-template") {
+      selectTemplate(target.getAttribute("data-template"));
+    } else if (action === "go-tasks") {
+      setTab("tasks");
+    } else if (action === "go-finance") {
+      setTab("finance");
+    } else if (action === "go-settings") {
+      setTab("settings");
+    } else if (action === "refresh") {
+      loadAll(true);
+    } else if (action === "logout") {
+      logout();
+    }
+  }
+
+  function onViewInput(event) {
+    if (event.target && event.target.id === "task-search") {
+      state.search = event.target.value;
+      var filtered = filteredTasks();
+      // Перерисовываем только список, чтобы не терять фокус в поиске.
+      var parent = view;
+      if (!parent) return;
+      var html = filtered.length
+        ? '<div class="task-list">' +
+          filtered
+            .map(function (task) {
+              return renderTaskCard(task, false);
+            })
+            .join("") +
+          "</div>"
+        : emptyState(
+            "search",
+            "Ничего не найдено",
+            "Попробуйте изменить поиск или фильтр по статусу."
+          );
+      var existing = parent.querySelector(".task-list");
+      if (existing) {
+        existing.outerHTML = html;
+      } else {
+        var empty = parent.querySelector(".empty-state");
+        if (empty) empty.outerHTML = html;
+      }
+    }
+  }
+
+  function initEvents() {
+    if (view) {
+      view.addEventListener("click", onViewClick);
+      view.addEventListener("input", onViewInput);
+    }
+
+    var addBtn = document.getElementById("add-task-btn");
+    if (addBtn) {
+      addBtn.addEventListener("click", function () {
+        openTaskDialog(null);
+      });
+    }
+
+    var logoutBtn = document.getElementById("logout-btn");
+    if (logoutBtn) logoutBtn.addEventListener("click", logout);
+
+    if (taskForm) taskForm.addEventListener("submit", submitTaskForm);
+
+    var cancelBtns = [
+      document.getElementById("task-cancel"),
+      document.getElementById("task-cancel-2"),
+    ];
+    cancelBtns.forEach(function (btn) {
+      if (btn) btn.addEventListener("click", closeTaskDialog);
+    });
+
+    var confirmCancel = document.getElementById("confirm-cancel");
+    if (confirmCancel) {
+      confirmCancel.addEventListener("click", function () {
+        state.pendingDeleteId = null;
+        if (confirmDialog && confirmDialog.open) confirmDialog.close();
+      });
+    }
+    var confirmOk = document.getElementById("confirm-ok");
+    if (confirmOk) confirmOk.addEventListener("click", confirmDelete);
+
+    if (dialog) {
+      dialog.addEventListener("click", function (event) {
+        if (event.target === dialog) closeTaskDialog();
+      });
+    }
+    if (confirmDialog) {
+      confirmDialog.addEventListener("click", function (event) {
+        if (event.target === confirmDialog) confirmDialog.close();
+      });
+    }
+
+    window.addEventListener("hashchange", function () {
+      state.tab = tabFromLocation();
+      render();
+    });
+
+    document.addEventListener("submit", function (event) {
+      if (event.target && event.target.id === "max-bot-form") {
+        submitMaxBotForm(event);
+      }
+    });
+  }
+
+  /* ---------- Старт ---------- */
+
+  function init() {
+    state.tab = tabFromLocation();
+    initEvents();
+    renderUser();
+    render();
+    loadAll();
+    connectWs();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

@@ -9,8 +9,8 @@ Pub/Sub канал `ws:events` (`build_event`). FastAPI в `lifespan` запус
 (`tasks_app/websocket.py`) хранит сокеты в `dict[int, set[WebSocket]]` по
 `user_id` и шлёт `{"event", "data"}` только сокетам этого пользователя.
 Клиент подключается к `/ws/tasks?token=<jwt>`; невалидный токен — close 1008.
-Pub/Sub не гарантирует доставку — портал компенсирует это HTMX-опросом раз в
-5 секунд.
+Pub/Sub не гарантирует доставку — портал переподключает WebSocket с backoff
+и перезагружает данные при каждом событии и при открытии вкладки.
 
 ## Проблема
 
@@ -162,9 +162,9 @@ sequenceDiagram
 Pub/Sub не хранит сообщения: если FastAPI был перезапущен или подписчик
 отвалился в момент `PUBLISH`, событие потеряно. Это осознанное решение
 ([ADR-0004](../adr/0004-redis-single-instance.md), README «Ограничения»).
-Компенсация — HTMX-таймер в `templates/tasks.html:14`:
-`hx-trigger="load, task-changed from:body, every 5s"` — список задач
-перезапрашивается каждые 5 секунд.
+Компенсация в портале (`static/js/portal.js`): WebSocket переподключается с
+backoff, а при каждом событии и при переходе на вкладку данные
+перезагружаются через REST (`loadAll`).
 
 ## Где в коде
 
@@ -175,15 +175,17 @@ Pub/Sub не хранит сообщения: если FastAPI был перез
 | `main.py` | `lifespan`: Redis-клиент, задача `subscriber_loop`, отмена при shutdown; `_ws_event_handler` |
 | `worker.py` | `PUBLISH ws:events` после создания задачи (строки 218–240) |
 | `tasks_app/router.py` | `publish_local` для `task_created`/`task_updated` |
-| `templates/tasks.html` | HTMX-опрос `/portal/tasks/items` раз в 5 секунд |
+| `static/js/portal.js` | WebSocket-клиент с backoff и перезагрузка данных по событиям |
+| `templates/portal.html` | Оболочка портала (вкладки, контейнер `#view`) |
 
 ## Частые ловушки
 
 - **Ловушка 1:** ждать, что событие гарантированно придёт.
   - Почему: Pub/Sub без хранения; при отключённом подписчике событие
     теряется.
-  - Как избежать: полагаться на HTMX-опрос как fallback; при необходимости —
-    Redis Streams/outbox (future work в README).
+  - Как избежать: перезагружать данные через REST при каждом событии и при
+    открытии вкладки; при необходимости — Redis Streams/outbox (future work
+    в README).
 - **Ловушка 2:** ожидать, что клиент получит поле `user_id`.
   - Почему: `publish_local` отправляет `{"event", "data"}`; `user_id` — во
     внутреннем формате Redis.

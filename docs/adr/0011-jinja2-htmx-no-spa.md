@@ -1,66 +1,80 @@
-# ADR-0011: Jinja2 + HTMX вместо SPA
+# ADR-0011: Jinja2 + ванильный JS вместо SPA
 
-- **Статус:** Accepted
+- **Статус:** Accepted (пересмотрено 2026-12-21)
 - **Дата:** 2026-12-17
 - **Связанные:** [ADR-0001](0001-fastapi-as-core.md), [../api/tasks.md](../api/tasks.md), [../user-guide.md](../user-guide.md)
 
 ## Контекст
 
-Пользователю (мастеру/менеджеру) нужен портал: регистрация, вход, список
-задач, добавление текстовой задачи, обновление списка при появлении задачи
-из голосового. Отдельный фронтенд (React/Vue + сборка + CORS + деплой)
-для MVP с одним разработчиком — лишняя сложность. Нужен минимальный UI,
-работающий на том же origin, что и API.
+Пользователю (мастеру/менеджеру) нужен портал: регистрация, вход, обзор,
+задачи, финансы и настройки, обновление списка при появлении задачи из
+голосового. Отдельный фронтенд (React/Vue + сборка + CORS + деплой) для
+MVP с одним разработчиком — лишняя сложность. Нужен UI, работающий на том же
+origin, что и API, но при этом современный: адаптив, тёмная/светлая тема,
+вкладки, диалоги, тосты, живые обновления.
 
 ## Решение
 
-Серверный HTML через **Jinja2** + **HTMX** для частичных обновлений:
+**Jinja2** отдаёт HTML-каркасы страниц, **ванильный JS/CSS** без сборки и
+внешних CDN реализует интерактивный портал поверх существующего REST API:
 
-- шаблоны в `templates/`: `base.html` (общий каркас + подключение HTMX
-  `https://unpkg.com/htmx.org@1.9.12`), `login.html`, `register.html`,
-  `tasks.html`, `tasks_items.html`;
+- шаблоны в `templates/`:
+  - `base.html` — общий каркас (viewport, favicon, ранняя установка темы
+    из `localStorage`, подключение `/static/css/app.css`);
+  - `login.html`, `register.html`, `portal_enter.html` — auth-страницы с
+    общим JS `static/js/auth.js` (тема, показ пароля, busy-состояние,
+    ошибки);
+  - `portal.html` — оболочка портала: сайдбар с вкладками, топбар, диалоги
+    задачи/подтверждения, контейнер `#view` и тосты;
+  - `tasks_items.html` — серверный фрагмент списка задач (оставлен для
+    обратной совместимости и тестов `GET /portal/tasks/items`);
+- статика в `static/`:
+  - `css/app.css` — дизайн-система (CSS-переменные, светлая/тёмная тема
+    через `html[data-theme]`, адаптив, мобильная нижняя навигация,
+    компоненты: карточки, KPI, таблицы, сегментированные фильтры, модалки,
+    тосты, skeleton);
+  - `js/portal.js` — SPA-подобный роутер по hash (`#overview`, `#tasks`,
+    `#finance`, `#settings`), загрузка данных через REST (`/tasks`,
+    `/auth/me`, `/settings/template`, `/settings/max`), клиентский рендер
+    задач/финансов, CRUD задач, WebSocket `/ws/tasks` с переподключением;
+  - `js/auth.js` — общие хелперы auth-страниц;
 - роутер портала `tasks_app/portal.py`:
-  - `GET /login` → `login.html` (`строки 20–22`);
-  - `GET /register` → `register.html` (`строки 25–27`);
-  - `GET /portal/tasks` → `tasks.html` (`строки 30–32`);
-  - `GET /portal/tasks/items` → фрагмент списка задач, требует
-    `get_current_user` (`строки 35–46`);
-- `tasks.html` подгружает список через HTMX:
-  `hx-get="/portal/tasks/items" hx-trigger="load, task-changed from:body, every 5s"`
-  (`templates/tasks.html:12–16`) — периодический опрос компенсирует
-  негарантированную доставку WebSocket-событий;
-- создание задачи из формы — `fetch("/tasks", {method: "POST", ...})` с JWT
-  из `localStorage` (`templates/tasks.html:27–46`), затем событие
-  `task-changed` перезагружает список;
-- заголовок `Authorization` добавляется ко всем HTMX-запросам через
-  `htmx:configRequest` (`templates/tasks.html:23–25`).
-
-CORS не настраивается: портал и API — один origin (`main.py:86–88`).
+  - `GET /` → редирект на `/login`;
+  - `GET /login`, `GET /register`, `GET /portal/enter` — HTML;
+  - `GET /portal` и `GET /portal/tasks` → `portal.html` (старый адрес
+    открывает вкладку «Задачи»);
+  - `GET /portal/tasks/items` → серверный фрагмент (требует JWT);
+- `main.py` монтирует `StaticFiles` на `/static`; CORS не настраивается —
+  портал и API на одном origin.
 
 ## Последствия
 
 ### Положительные
 
 - Нет отдельной сборки фронтенда, npm-зависимостей и второго деплоя.
-- Страницы рендерятся на сервере — проще отладка.
-- HTMX-таймер `every 5s` даёт самовосстановление после потери
-  WS-события (Pub/Sub без гарантии, см. [ADR-0004](0004-redis-single-instance.md)).
+- Нет внешних CDN: CSS/JS отдаются со своего origin (CSP-дружелюбно).
+- Современный UX: вкладки, дашборд с KPI, фильтры, поиск, диалоги,
+  тосты, светлая/тёмная тема, адаптив под мобильные.
 - Один origin — не нужен CORS.
+- Живые обновления: WebSocket с backoff-переподключением; при каждом
+  событии портал перезагружает данные.
 
 ### Отрицательные
 
-- UI минимальный, без дизайна и богатого UX (README, «Известные проблемы»).
 - Авторизация в браузере держится на `localStorage` + JS-редиректе на
-  `/login` (`templates/tasks.html:20–21`), а не на серверной сессии/cookie.
-- `/portal/tasks` отдаёт HTML без проверки авторизации на сервере —
-  проверка происходит в `tasks_items` и в JS; страница без данных может
-  открыться, но список не загрузится.
-- Опрос раз в 5 секунд создаёт постоянную фоновую нагрузку.
+  `/login`, а не на серверной сессии/cookie.
+- `/portal` отдаёт HTML без проверки авторизации на сервере — проверка
+  происходит в JS и в API-запросах; страница без данных может открыться,
+  но данные не загрузятся.
+- Клиентский рендер дублирует часть логики отображения (шаблоны строкой в
+  JS); при росте UI стоит перейти на шаблонизатор или компоненты.
 
 ### Нейтральные
 
 - Эндпоинты `/portal/*` не входят в JSON API, но описаны в
   [../api/README.md](../api/README.md).
+- Серверный фрагмент `/portal/tasks/items` остаётся как fallback и
+  покрыт тестами.
 
 ## Рассмотренные альтернативы
 
@@ -68,21 +82,23 @@ CORS не настраивается: портал и API — один origin (`
 - Плюсы: богатый UX, разделение фронта и бэка.
 - Минусы: отдельная сборка и деплой, CORS, дублирование моделей, время
   на изучение/поддержку.
-- Почему отклонена: несоразмерно задаче MVP.
+- Почему отклонена: несоразмерно задаче; тот же UX достигнут ванильным JS.
 
-### Альтернатива B: Серверный рендер без HTMX (полная перезагрузка страниц)
-- Плюсы: ещё проще.
-- Минусы: нет частичного обновления списка, хуже UX при появлении задач
-  из голосовых.
-- Почему отклонена: HTMX даёт минимум JS за одну строку.
+### Альтернатива B: Jinja2 + HTMX
+- Плюсы: минимум JS, серверный рендер фрагментов.
+- Минусы: ограниченный UX (модалки, темы, вкладки, клиентская фильтрация),
+  зависимость от CDN HTMX.
+- Почему отклонена после пересмотра: портал переведён на полноценный
+  клиентский слой поверх REST API (см. выше), HTMX больше не используется.
 
 ### Альтернатива C: Только WebSocket + JS-рендер списка
-- Плюсы: нет HTMX.
+- Плюсы: нет REST-поллинга.
 - Минусы: при пропущенном событии список не обновится; больше JS.
-- Почему отклонена: нужен fallback-опрос, HTMX его уже даёт.
+- Почему отклонена: REST-загрузка при старте и после каждого события
+  закрывает потерю Pub/Sub-событий (см. [ADR-0004](0004-redis-single-instance.md)).
 
 ## Ссылки и связанные документы
 
-- Код: [`tasks_app/portal.py`](../../tasks_app/portal.py), [`templates/base.html`](../../templates/base.html), [`templates/tasks.html`](../../templates/tasks.html), [`templates/tasks_items.html`](../../templates/tasks_items.html), [`main.py`](../../main.py)
-- Документация: FastAPI — [Templates](https://fastapi.tiangolo.com/advanced/templates/); Jinja2 — [Template Designer Documentation](https://jinja.palletsprojects.com/en/3.1.x/templates/); HTMX — [Attributes: hx-get](https://htmx.org/attributes/hx-get/), [hx-trigger](https://htmx.org/attributes/hx-trigger/)
+- Код: [`tasks_app/portal.py`](../../tasks_app/portal.py), [`templates/base.html`](../../templates/base.html), [`templates/portal.html`](../../templates/portal.html), [`templates/tasks_items.html`](../../templates/tasks_items.html), [`static/css/app.css`](../../static/css/app.css), [`static/js/portal.js`](../../static/js/portal.js), [`main.py`](../../main.py)
+- Документация: FastAPI — [Templates](https://fastapi.tiangolo.com/advanced/templates/); Jinja2 — [Template Designer Documentation](https://jinja.palletsprojects.com/en/3.1.x/templates/)
 - Связанные ADR: [ADR-0001](0001-fastapi-as-core.md), [ADR-0004](0004-redis-single-instance.md)

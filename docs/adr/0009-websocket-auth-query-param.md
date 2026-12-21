@@ -56,7 +56,7 @@ JWT передаётся в query-параметре: `/ws/tasks?token=<jwt>`.
 - Плюсы: не попадает в URL/логи, браузер шлёт автоматически.
 - Минусы: нужна настройка cookie (HttpOnly, Secure, SameSite) и CSRF-защита
   для REST; фронтенд-портал сейчас хранит токен в `localStorage`
-  (`templates/tasks.html:20`).
+  (`static/js/portal.js`, `static/js/auth.js`).
 - Почему отклонена: потребовала бы переделки аутентификации портала.
 
 ### Альтернатива B: Заголовок `Authorization` в WebSocket

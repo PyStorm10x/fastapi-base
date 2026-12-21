@@ -1,37 +1,75 @@
 {% extends "base.html" %}
-{% block title %}Вход на портал{% endblock %}
-{% block heading %}Вход на портал{% endblock %}
+{% block title %}Вход на портал — Слово в дело{% endblock %}
+{% block body_class %}auth-body{% endblock %}
 {% block content %}
-<p id="status">Входим в аккаунт...</p>
-<p id="message" class="error"></p>
-<p><a href="/login">Войти по логину и паролю</a></p>
-<script>
-const linkToken = new URLSearchParams(window.location.search).get("token");
-// Убираем токен из адресной строки и истории браузера.
-window.history.replaceState(null, "", "/portal/enter");
+<button class="btn btn-icon auth-theme-toggle" type="button" data-theme-toggle aria-label="Сменить тему"></button>
 
-async function enter() {
-  if (!linkToken) {
-    document.getElementById("status").textContent = "";
-    document.getElementById("message").textContent =
-      "Ссылка неполная. Откройте бота и нажмите «Открыть портал» ещё раз.";
-    return;
+<div class="auth-shell auth-shell-single">
+  <div class="auth-panel">
+    <div class="auth-card enter-card">
+      <div class="brand-mark" style="color: var(--text)">
+        <span class="brand-logo" aria-hidden="true">
+          <svg class="icon icon-lg" viewBox="0 0 24 24"><path d="M4 12v-1M8 12V8M12 12V4M16 12V7M20 12v-2"></path></svg>
+        </span>
+        Слово в дело
+      </div>
+
+      <div class="enter-state" id="enter-loading">
+        <span class="spinner spinner-lg" aria-hidden="true"></span>
+        <h2>Входим в аккаунт...</h2>
+        <p class="subtitle" id="status">Проверяем ссылку из MAX-бота</p>
+      </div>
+
+      <div class="enter-state is-hidden" id="enter-error">
+        <span class="empty-icon" aria-hidden="true">
+          <svg class="icon icon-xl" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="M12 8v5M12 16h.01"></path></svg>
+        </span>
+        <h2>Не удалось войти</h2>
+        <p class="subtitle" id="message"></p>
+        <a class="btn btn-primary btn-block" href="/login">Войти по логину и паролю</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/js/auth.js"></script>
+<script>
+(function () {
+  var linkToken = new URLSearchParams(window.location.search).get("token");
+  // Убираем токен из адресной строки и истории браузера.
+  window.history.replaceState(null, "", "/portal/enter");
+
+  function fail(text) {
+    document.getElementById("enter-loading").classList.add("is-hidden");
+    document.getElementById("enter-error").classList.remove("is-hidden");
+    document.getElementById("message").textContent = text;
   }
-  const resp = await fetch("/auth/portal-link", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token: linkToken }),
-  });
-  if (!resp.ok) {
-    document.getElementById("status").textContent = "";
-    document.getElementById("message").textContent =
-      "Ссылка устарела. Откройте бота и нажмите «Открыть портал» ещё раз.";
-    return;
+
+  async function enter() {
+    if (!linkToken) {
+      fail("Ссылка неполная. Откройте бота и нажмите «Открыть портал» ещё раз.");
+      return;
+    }
+    try {
+      var resp = await fetch("/auth/portal-link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: linkToken }),
+      });
+      if (!resp.ok) {
+        fail("Ссылка устарела. Откройте бота и нажмите «Открыть портал» ещё раз.");
+        return;
+      }
+      var data = await resp.json();
+      localStorage.setItem("access_token", data.access_token);
+      window.location.href = "/portal";
+    } catch (err) {
+      fail("Нет связи с сервером. Проверьте подключение и попробуйте ещё раз.");
+    }
   }
-  const data = await resp.json();
-  localStorage.setItem("access_token", data.access_token);
-  window.location.href = "/portal/tasks";
-}
-enter();
+
+  enter();
+})();
 </script>
 {% endblock %}

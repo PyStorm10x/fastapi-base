@@ -141,7 +141,7 @@ curl -X POST http://localhost:8000/auth/login \
 
 Страница `/portal/enter?token=...` (`templates/portal_enter.html`) сама
 вызывает этот эндпоинт, сохраняет `access_token` в `localStorage` и
-перенаправляет на `/portal/tasks`.
+перенаправляет на `/portal`.
 
 **Пример curl:**
 

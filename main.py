@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from uuid import uuid4
 
 import httpx
@@ -8,6 +9,7 @@ from arq import create_pool
 from arq.connections import RedisSettings
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from redis.asyncio import Redis
 
 from config import settings
@@ -131,9 +133,15 @@ async def rate_limit_middleware(request: Request, call_next):
     return await call_next(request)
 
 
-# CORS не настраивается: портал (Jinja2 + HTMX) и API — один origin.
+# CORS не настраивается: портал (Jinja2 + JS) и API — один origin.
 # Если появится внешний фронтенд — добавить CORSMiddleware с явным
 # списком origins.
+
+app.mount(
+    "/static",
+    StaticFiles(directory=Path(__file__).resolve().parent / "static"),
+    name="static",
+)
 
 app.include_router(users_router)
 app.include_router(settings_router)

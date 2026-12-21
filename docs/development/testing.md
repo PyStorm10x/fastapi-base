@@ -117,7 +117,7 @@ await worker.process_voice(ctx, 1)
 - `tests/test_tasks.py:166–179`: напрямую `ConnectionManager` с
   `_FakeWebSocket` — проверка изоляции между пользователями.
 
-## Покрытие: 49 тестов по группам
+## Покрытие: 241 тест по группам
 
 | Файл | Кол-во | Что покрыто |
 |---|---|---|
@@ -128,6 +128,7 @@ await worker.process_voice(ctx, 1)
 | `tests/test_stt_llm.py` | 11 | Stub детерминирован, `is_retryable`, `FallbackProvider`, `process_voice` (создание задачи и ответ), идемпотентность, `STTUnavailable`, LLM 5xx ×3 → `failed`, `LLMInvalidResponse` → повтор и успех, секреты не в логах, `MaxClient` использует `Authorization` и не `access_token`, сквозной дубль webhook+воркер |
 | `tests/test_worker_events.py` | 6 | `PUBLISH → subscriber → publish_local`, subscriber переживает ошибку Redis, дубликат webhook с существующей задачей не ставит в очередь, Redis недоступен в webhook → всё равно enqueue, graceful shutdown без ошибок, `JsonFormatter` + `request_id` |
 | `tests/test_bot_accounts.py` | 16 | Общий MAX-бот: проверка секрета (403/404), `bot_started`/`/start` → аккаунт + логин/пароль + кнопка-ссылка, повторный `/start` без дубля, вход по логину/паролю, `POST /auth/portal-link` и запрет ссылки как Bearer, `/portal/enter`, `/delete` с подтверждением и каскадным удалением, `/reset_password`, текст без регистрации, голосовое → `enqueue_job`, ошибка отправки не роняет webhook, групповой чат игнорируется, `setup_global_bot` (webhook + меню), выбор общего токена в воркере |
+| `tests/test_portal_ui.py` | 5 | Страницы `/portal`, `/portal/tasks`, `/login`, `/register`, `/portal/enter`; статика `/static/css/app.css`, `/static/js/portal.js`, `/static/js/auth.js` |
 | `tests/conftest.py` | — | Фикстуры (`test_fernet_key` — не тест, а autouse-фикстура) |
 
 ## Как добавить новый тест

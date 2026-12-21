@@ -28,7 +28,7 @@ flowchart LR
     W -->|"SET voice:{mid}"| R
     W -->|"PUBLISH ws:events"| R
     R -->|"subscriber_loop"| API
-    API -->|"WebSocket /ws/tasks"| PORTAL["Портал<br/>Jinja2 + HTMX"]
+    API -->|"WebSocket /ws/tasks"| PORTAL["Портал<br/>Jinja2 + JS"]
     PORTAL -->|"REST /tasks, /settings"| API
 ```
 
@@ -128,7 +128,7 @@ MAX, статус в Redis, `ws:events`) не меняется. Подробно
 | Retry | Повтор транзиентных ошибок (3 попытки, `2**attempt`) | `services/retry.py` | [guides/how-arq-works.md](guides/how-arq-works.md) |
 | Redis | Очередь ARQ, Pub/Sub `ws:events`, статусы `voice:{mid}` (TTL 1 час) | `redis_db.py`, `services/voice_status.py`, `max_integration/events.py` | [ADR-0004](adr/0004-redis-single-instance.md) |
 | WebSocket | Соединения портала, рассылка событий по `user_id` | `tasks_app/websocket.py`, `max_integration/events.py` | [ADR-0004](adr/0004-redis-single-instance.md), [ADR-0009](adr/0009-websocket-auth-query-param.md) |
-| Портал | HTML-страницы и HTMX-фрагмент списка задач | `tasks_app/portal.py`, `templates/` | [ADR-0011](adr/0011-jinja2-htmx-no-spa.md) |
+| Портал | HTML-каркасы (Jinja2) + ванильный JS/CSS: обзор, задачи, финансы, настройки; статика `/static` | `tasks_app/portal.py`, `templates/`, `static/` | [ADR-0011](adr/0011-jinja2-htmx-no-spa.md) |
 | PostgreSQL | Основное хранилище (`users`, `max_bots`, `voice_messages`, `tasks`) | `database.py`, `shared.py`, `migrations/` | [ADR-0002](adr/0002-sqlalchemy-2-async.md), [ADR-0010](adr/0010-postgresql-vs-sqlite.md) |
 | Шифрование | Шифрование/расшифровка `bot_token` и `webhook_secret` | `services/crypto.py` | [ADR-0007](adr/0007-fernet-encryption.md) |
 | Логирование | JSON-логи с `request_id` через `ContextVar` | `services/logging.py` | [ADR-0012](adr/0012-structured-json-logging.md) |
@@ -191,8 +191,8 @@ MAX, статус в Redis, `ws:events`) не меняется. Подробно
   [guides/how-idempotency-works.md](guides/how-idempotency-works.md).
 - **Без Redis Pub/Sub.** Воркер не смог бы напрямую отправить событие в
   WebSocket, открытый в процессе FastAPI: портал не узнал бы о новой задаче
-  до перезагрузки списка (HTMX-таймер всё равно перезапрашивает
-  `/portal/tasks/items`). См. [guides/how-websocket-works.md](guides/how-websocket-works.md).
+  до перезагрузки страницы или следующего действия пользователя. См.
+  [guides/how-websocket-works.md](guides/how-websocket-works.md).
 - **Без Fernet.** Токены MAX-ботов лежали бы в БД в открытом виде; утечка
   дампа PostgreSQL означала бы утечку ботов всех пользователей. См.
   [ADR-0007](adr/0007-fernet-encryption.md).

@@ -1,5 +1,5 @@
 .env
-
+max_schema.yaml
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
@@ -138,7 +138,6 @@ dmypy.json
 .idea
 .vscode
 
-static/
 media/
 
 # Deploy artifacts

@@ -1,3 +1,5 @@
+name: voice-task
+
 services:
   # ─── База данных ───
   postgres:
