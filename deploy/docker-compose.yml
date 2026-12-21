@@ -1,0 +1,120 @@
+services:
+  # ─── База данных ───
+  postgres:
+    image: postgres:16-alpine
+    container_name: voice-task-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app}
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+    expose:
+      - "5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-app} -d ${POSTGRES_DB:-app}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - voice-task-net
+
+  # ─── Redis (очередь ARQ + Pub/Sub) ───
+  redis:
+    image: redis:7-alpine
+    container_name: voice-task-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    expose:
+      - "6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - voice-task-net
+
+  # ─── API (FastAPI + портал) ───
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: ${DOCKER_USERNAME:-pystorm10x}/voice-task:latest
+    container_name: voice-task-api
+    restart: unless-stopped
+    expose:
+      - "8000"
+    env_file:
+      - path: ./.env
+        required: false
+    environment:
+      DB_URL: postgresql+asyncpg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@postgres:5432/${POSTGRES_DB:-app}
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health',timeout=4).status==200 else 1)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - voice-task-net
+      - web
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-web}"
+      - "traefik.http.routers.voice-task.rule=Host(`${DOMAIN:-your-domain.example}`)"
+      - "traefik.http.routers.voice-task.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.voice-task.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.routers.voice-task.service=voice-task"
+      - "traefik.http.services.voice-task.loadbalancer.server.port=8000"
+
+  # ─── ARQ worker (обработка голоса/медиа/документов) ───
+  arq-worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: ${DOCKER_USERNAME:-pystorm10x}/voice-task:latest
+    container_name: voice-task-worker
+    restart: unless-stopped
+    command: ["arq", "worker.WorkerSettings"]
+    env_file:
+      - path: ./.env
+        required: false
+    environment:
+      DB_URL: postgresql+asyncpg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@postgres:5432/${POSTGRES_DB:-app}
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - voice-task-net
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  voice-task-net:
+    driver: bridge
+  web:
+    external: true
+    name: ${TRAEFIK_NETWORK:-web}

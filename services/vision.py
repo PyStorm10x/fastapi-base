@@ -12,9 +12,7 @@ from services.gigachat_auth import get_access_token
 
 logger = logging.getLogger(__name__)
 
-STUB_IMAGE_TEXT = (
-    "Купил цемент 5 мешков, 3500 рублей, Леруа, наличные"
-)
+STUB_IMAGE_TEXT = "Купил цемент 5 мешков, 3500 рублей, Леруа, наличные"
 
 VISION_EXTRACT_PROMPT = (
     "Извлеки весь текст с изображения. Верни только текст, без "
@@ -27,17 +25,16 @@ class VisionUnavailable(Exception):
     """Все Vision-провайдеры недоступны (не retryable — уже все
     попробовали)."""
 
-    def __init__(
-        self, message: str = "", status_code: int | None = None
-    ) -> None:
+    def __init__(self, message: str = "", status_code: int | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
 
 
 class VisionProvider(ABC):
     @abstractmethod
-    async def extract_text(self, image_bytes: bytes, mime: str) -> str:
-        ...
+    async def extract_text(
+        self, image_bytes: bytes, mime: str, *, retried: bool = False
+    ) -> str: ...
 
 
 class StubProvider(VisionProvider):
@@ -60,13 +57,9 @@ class GigaChatVisionProvider(VisionProvider):
         chat_url: str | None = None,
     ) -> None:
         self._http = http_client
-        self._chat_url = (
-            chat_url
-            or os.getenv(
-                "GIGACHAT_CHAT_URL",
-                "https://gigachat.devices.sberbank.ru"
-                "/api/v1/chat/completions",
-            )
+        self._chat_url = chat_url or os.getenv(
+            "GIGACHAT_CHAT_URL",
+            "https://gigachat.devices.sberbank.ru/api/v1/chat/completions",
         )
         self._token: str | None = None
         self._token_expires_at: float = 0.0
@@ -79,12 +72,11 @@ class GigaChatVisionProvider(VisionProvider):
         self._token_expires_at = time.time() + expires_in
         return token
 
-    async def extract_text(self, image_bytes: bytes, mime: str) -> str:
+    async def extract_text(
+        self, image_bytes: bytes, mime: str, *, retried: bool = False
+    ) -> str:
         token = await self._get_token()
-        data_url = (
-            f"data:{mime};base64,"
-            f"{base64.b64encode(image_bytes).decode()}"
-        )
+        data_url = f"data:{mime};base64,{base64.b64encode(image_bytes).decode()}"
         body: dict[str, Any] = {
             "model": "GigaChat",
             "messages": [
@@ -122,6 +114,12 @@ class GigaChatVisionProvider(VisionProvider):
             raise VisionUnavailable("GigaChat Vision network error") from exc
 
         if response.status_code in (401, 403):
+            # Сбрасываем кэш токена, иначе следующий вызов повторит
+            # запрос с тем же отвергнутым токеном.
+            self._token = None
+            self._token_expires_at = 0.0
+            if not retried:
+                return await self.extract_text(image_bytes, mime, retried=True)
             raise VisionUnavailable(
                 "GigaChat Vision rejected token",
                 status_code=response.status_code,
@@ -166,9 +164,7 @@ class TesseractProvider(VisionProvider):
             import pytesseract
             from PIL import Image
         except ImportError as exc:
-            raise VisionUnavailable(
-                "pytesseract/pillow not installed"
-            ) from exc
+            raise VisionUnavailable("pytesseract/pillow not installed") from exc
 
         from io import BytesIO
 
@@ -202,9 +198,7 @@ class FallbackProvider(VisionProvider):
         try:
             return await self._secondary.extract_text(image_bytes, mime)
         except Exception as exc:
-            logger.warning(
-                "Secondary Vision provider failed: %s", type(exc).__name__
-            )
+            logger.warning("Secondary Vision provider failed: %s", type(exc).__name__)
             raise VisionUnavailable("All Vision providers failed") from exc
 
 

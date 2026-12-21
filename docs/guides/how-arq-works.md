@@ -52,6 +52,7 @@ async def startup(ctx):
     except Exception:
         ctx["redis"] = None
 
+
 class WorkerSettings:
     functions = [process_voice]
     on_startup = startup
@@ -70,7 +71,9 @@ class WorkerSettings:
 `worker.py:56–66`:
 
 ```python
-async def process_voice(ctx, voice_message_id: int, request_id: str | None = None) -> None:
+async def process_voice(
+    ctx, voice_message_id: int, request_id: str | None = None
+) -> None:
     token = request_id_var.set(request_id) if request_id else None
     try:
         await _process_voice(ctx, voice_message_id)
@@ -161,7 +164,7 @@ arq worker.WorkerSettings
 
 Требуется запущенный Redis (`REDIS_URL`) и БД (`DB_URL`, миграции
 `alembic upgrade head`). В Docker — сервис `arq-worker` с командой
-`["arq", "worker.WorkerSettings"]` (`docker-compose.yml:52–64`).
+`["arq", "worker.WorkerSettings"]` (`deploy/docker-compose.yml`).
 
 ## Где в коде
 
@@ -215,7 +218,7 @@ arq worker.WorkerSettings
   graceful shutdown.
 - `arq worker.WorkerSettings` в терминале — видно, какие задачи берутся в
   работу.
-- `docker compose logs arq-worker | grep -E 'stage=(stt|llm|download|reply)'`.
+- `docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs arq-worker | grep -E 'stage=(stt|llm|download|reply)'`.
 - `redis-cli keys 'voice:*'` и `redis-cli get 'voice:<mid>'` — статусы.
 - `psql ... -c "SELECT id, voice_message_id, title, status FROM tasks ORDER BY id DESC LIMIT 5;"`.
 

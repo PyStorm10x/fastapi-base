@@ -25,9 +25,7 @@ def is_retryable(exc: BaseException) -> bool:
     ):
         return True
     status_code = getattr(exc, "status_code", None)
-    if isinstance(status_code, int) and (
-        status_code == 429 or status_code >= 500
-    ):
+    if isinstance(status_code, int) and (status_code == 429 or status_code >= 500):
         return True
     return bool(getattr(exc, "retryable", False))
 

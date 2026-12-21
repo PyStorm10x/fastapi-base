@@ -94,7 +94,8 @@ B2B-клиенты хотят разные сценарии на одном и �
   `extract_with_image` и без `response_format=json_schema` на image-вызове;
 - `TesseractProvider` — локальный OCR (`pytesseract`, `lang="rus+eng"`,
   fallback на `eng`); системная зависимость `tesseract-ocr` добавлена в
-  `Dockerfile` (`tesseract-ocr`, `tesseract-ocr-rus`, `tesseract-ocr-eng`);
+  `deploy/Dockerfile` (`tesseract-ocr`, `tesseract-ocr-rus`,
+  `tesseract-ocr-eng`);
 - `StubProvider` — детерминированный `STUB_IMAGE_TEXT`;
 - `FallbackProvider` — primary → secondary (`auto` = GigaChat Vision →
   Tesseract);
@@ -127,8 +128,8 @@ B2B-клиенты хотят разные сценарии на одном и �
   `image`, и `document` — осознанный компромисс: миграционный ад
   переименования перевешивает косметику.
 - Vision/OCR — дополнительная зависимость (GigaChat Vision или tesseract);
-  в Dockerfile добавлен `tesseract-ocr` с языковыми пакетами, образ вырос
-  до ~1.3 GB.
+  в `deploy/Dockerfile` добавлен `tesseract-ocr` с языковыми пакетами, образ
+  вырос до ~1.3 GB.
 - GigaChat Vision — два вызова (лишний токен и задержка), зато проще
   абстракция и не нужно полагаться на `json_schema` для multimodal.
 - Имя файла документа из MAX ненадёжно: поле `filename` не задокументировано,

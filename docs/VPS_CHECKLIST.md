@@ -2,27 +2,34 @@
 
 ## TL;DR
 
-Пошаговый чек-лист выката проекта «Голос → задача» на Linux VPS: DNS → VPS
-и Docker → `.env` → `acme.json` → `docker compose up -d --build` → проверка
-`/health` и сертификата → регистрация в портале → настройка MAX-бота →
-голосовое → задача → идемпотентность и изоляция → логи. Подробные объяснения
-— в [operations/deployment.md](operations/deployment.md).
+Пошаговый чек-лист выката проекта «Голос → задача» на Linux VPS с уже
+работающим Traefik (аналогично примеру `sentinel/`): DNS → сеть `web` →
+`deploy/.env` → GitHub Secrets → push в `main` (или `bash deploy/deploy.sh`)
+→ проверка `/health` и сертификата → регистрация в портале → настройка
+MAX-бота → голосовое → задача → идемпотентность и изоляция → логи.
+Подробные объяснения — в [operations/deployment.md](operations/deployment.md).
 
 ## 1. Подготовка
 
 - [ ] Linux VPS (Ubuntu/Debian) с Docker Engine и Docker Compose v2.
-- [ ] Открыты порты **80** и **443** (firewall / security group).
+- [ ] На сервере уже работает Traefik (entrypoint `websecure`, certresolver
+      `letsencrypt`) и он подключён к docker-сети `web` (проверка:
+      `docker network inspect web`). Если сеть называется иначе — задайте
+      `TRAEFIK_NETWORK` в `deploy/.env`.
+- [ ] Порты **80** и **443** открыты и заняты существующим Traefik.
 - [ ] Домен и A-запись (и при необходимости `www`) указывают на IP VPS.
       Проверка: `dig +short <DOMAIN>` → IP сервера.
-- [ ] Есть email для Let's Encrypt (`ACME_EMAIL`).
 - [ ] Получены `GIGACHAT_CREDENTIALS` (base64 `client_id:client_secret`) и
       при необходимости `SALUTE_API_KEY`.
 
-## 2. Репозиторий и `.env`
+## 2. Репозиторий и `deploy/.env`
 
 - [ ] `git clone <repo-url> /opt/voice-task && cd /opt/voice-task`.
-- [ ] `cp .env.example .env`.
-- [ ] В `.env` заполнено:
+- [ ] `cp .env.example deploy/.env`.
+- [ ] В `deploy/.env` заполнено:
+  - [ ] `DOCKER_USERNAME` (совпадает с GitHub secret `DOCKER_USERNAME`).
+  - [ ] `DOMAIN`, `TRAEFIK_NETWORK` (`web`), `TRAEFIK_ENTRYPOINT`
+        (`websecure`), `TRAEFIK_CERTRESOLVER` (`letsencrypt`).
   - [ ] `JWT_SECRET` — случайная строка ≥ 32 символов
         (`python3 -c "import secrets; print(secrets.token_urlsafe(48))"`).
   - [ ] `FERNET_KEY` — валидный ключ Fernet
@@ -31,28 +38,32 @@
   - [ ] `STT_PROVIDER` (`gigaam` / `salutespeech` / `stub`), `SALUTE_API_KEY`
         (опционально).
   - [ ] `MAX_WEBHOOK_BASE_URL=https://<DOMAIN>`.
-  - [ ] `DOMAIN`, `ACME_EMAIL`.
   - [ ] `POSTGRES_USER`, `POSTGRES_PASSWORD` (надёжный), `POSTGRES_DB`.
-- [ ] `chmod 600 .env`.
-- [ ] `.env` не в git: `git check-ignore -v .env` показывает `.env`.
+- [ ] `chmod 600 deploy/.env`.
+- [ ] `.env` не в git: `git check-ignore -v deploy/.env` показывает `.env`.
 
-## 3. `acme.json`
+## 3. GitHub Secrets
 
-- [ ] `touch acme.json && chmod 600 acme.json` (права строго `600`).
+- [ ] `DOCKER_USERNAME`, `DOCKER_PASSWORD` — Docker Hub (логин + access token).
+- [ ] `HOST`, `USER`, `SSH_KEY` — SSH-доступ к серверу.
+- [ ] `TELEGRAM_TO`, `TELEGRAM_TOKEN` — уведомления о деплое.
 
 ## 4. Запуск
 
-- [ ] `docker compose config` — без ошибок, переменные подставляются.
-- [ ] `docker compose up -d --build`.
-- [ ] `docker compose ps` — `postgres`, `redis` healthy; `api`, `arq-worker`,
-      `traefik` Up.
-- [ ] `docker compose logs api | tail -50` — нет
-      `ARQ pool is unavailable at startup`.
+- [ ] `docker compose -f deploy/docker-compose.yml --env-file deploy/.env config`
+      — без ошибок, переменные подставляются.
+- [ ] Автоматически: push в `main` (GitHub Actions: тесты → build → push в
+      Docker Hub → SSH-деплой `pull` + `up -d --no-build`).
+- [ ] Или вручную на сервере: `bash deploy/deploy.sh`.
+- [ ] `docker compose -f deploy/docker-compose.yml --env-file deploy/.env ps` —
+      `postgres`, `redis` healthy; `api`, `arq-worker` Up.
+- [ ] `docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api | tail -50`
+      — нет `ARQ pool is unavailable at startup`.
 
 ## 5. Проверка после старта
 
-- [ ] `curl -k https://<DOMAIN>/health` → `{"status":"ok"}`.
-- [ ] `docker compose logs traefik | grep -i "certificate obtained"` —
+- [ ] `curl -fsS https://<DOMAIN>/health` → `{"status":"ok"}`.
+- [ ] `docker logs <traefik-container> 2>&1 | grep -i "certificate obtained"` —
       сертификат получен (ошибки — см.
       [operations/troubleshooting.md](operations/troubleshooting.md)).
 - [ ] `https://<DOMAIN>/register` открывается, регистрация проходит.
@@ -81,8 +92,8 @@
 - [ ] Задача появилась в портале `/portal/tasks` (или в `GET /tasks`).
 - [ ] В логах воркера видны стадии `stage=stt_done`, `stage=llm_done`,
       `stage=reply_sent` (с одним `request_id`).
-- [ ] `redis-cli get 'voice:<max_message_id>'` → `{"status": "done", "task_id": ...}`
-      (если Redis доступен).
+- [ ] `docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec redis redis-cli get 'voice:<max_message_id>'`
+      → `{"status": "done", "task_id": ...}` (если Redis доступен).
 
 ## 8. Идемпотентность
 
@@ -107,10 +118,10 @@
       `request_id`).
 - [ ] Поиск по `request_id` находит всю цепочку в `api` и `arq-worker`.
 - [ ] Нет секретов/транскриптов в логах:
-      `docker compose logs api arq-worker | grep -iE 'bot-token|hook-secret'`
+      `docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api arq-worker | grep -iE 'bot-token|hook-secret'`
       → пусто.
 - [ ] Настроен бэкап PostgreSQL (см. [operations/backup.md](operations/backup.md)):
-      `pg_dump` по cron + сохранён `.env` (без `FERNET_KEY` бэкап БД
+      `pg_dump` по cron + сохранён `deploy/.env` (без `FERNET_KEY` бэкап БД
       бесполезен для токенов).
 
 ## Связанные документы

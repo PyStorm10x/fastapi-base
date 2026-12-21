@@ -7,12 +7,14 @@ import httpx
 from arq import create_pool
 from arq.connections import RedisSettings
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
 
 from config import settings
 from max_integration.events import WS_CHANNEL, subscriber_loop
 from max_integration.webhook import router as webhook_router
 from services.logging import request_id_var, setup_logging
+from services.ratelimit import LOGIN_RULE, REGISTER_RULE, check_rate_limit
 from settings_app.router import router as settings_router
 from tasks_app.portal import router as portal_router
 from tasks_app.router import router as tasks_router
@@ -78,9 +80,43 @@ async def request_id_middleware(request: Request, call_next):
     token = request_id_var.set(request_id)
     request.state.request_id = request_id
     try:
-        return await call_next(request)
+        response = await call_next(request)
     finally:
         request_id_var.reset(token)
+
+    # Базовые security-заголовки. XSS-фильтрация браузерами отключается
+    # X-Content-Type-Options, встраивание в iframe — X-Frame-Options.
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
+
+
+# Пути, которые лимитируются по IP. Публичные и неаутентифицированные —
+# именно они доступны для перебора.
+_RATE_LIMITED_PATHS = {
+    "/auth/login": LOGIN_RULE,
+    "/auth/register": REGISTER_RULE,
+}
+
+
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    rule = _RATE_LIMITED_PATHS.get(request.url.path)
+    if rule is None:
+        return await call_next(request)
+
+    client = request.client.host if request.client else "unknown"
+    # app.state.redis отсутствует, если lifespan не выполнялся (тесты
+    # с ASGITransport) — тогда check_rate_limit уйдёт в локальный fallback.
+    redis = getattr(request.app.state, "redis", None)
+    if not await check_rate_limit(redis, rule, client):
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Too many requests, try again later"},
+            headers={"Retry-After": str(rule.window)},
+        )
+    return await call_next(request)
 
 
 # CORS не настраивается: портал (Jinja2 + HTMX) и API — один origin.

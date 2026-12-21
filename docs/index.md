@@ -46,7 +46,7 @@
 | [development/testing.md](development/testing.md) | Фикстуры, моки, SQLite и PostgreSQL |
 | [development/code-style.md](development/code-style.md) | Конвенции кода, слои модуля, ruff |
 | [development/adding-feature.md](development/adding-feature.md) | Walkthrough: как добавить фичу |
-| [operations/deployment.md](operations/deployment.md) | VPS, Traefik, TLS, DNS, Docker Compose |
+| [operations/deployment.md](operations/deployment.md) | VPS, существующий Traefik, TLS, DNS, Docker Compose |
 | [operations/monitoring.md](operations/monitoring.md) | `/health`, JSON-логи, Redis-статусы, ARQ-логи |
 | [operations/troubleshooting.md](operations/troubleshooting.md) | Типовые проблемы и решения |
 | [operations/security.md](operations/security.md) | Секреты, Fernet, HTTPS, ротация ключей |

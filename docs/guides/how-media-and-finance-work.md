@@ -189,7 +189,7 @@ else:  # voice (default) — существующий flow: get_file → STT
 | `services/llm.py` | `_stub_finance` (детерминированный `FinanceExtraction`) |
 | `templates/tasks_items.html` | Таблица finance items в `<details>` |
 | `config.py` | `vision_provider` (по умолчанию `stub`), `document_provider` (по умолчанию `auto`) |
-| `Dockerfile` | `tesseract-ocr`, `tesseract-ocr-rus`, `tesseract-ocr-eng`, `libgl1`, `libglib2.0-0` |
+| `deploy/Dockerfile` | `tesseract-ocr`, `tesseract-ocr-rus`, `tesseract-ocr-eng`, `libgl1`, `libglib2.0-0` |
 
 ## Частые ловушки
 
@@ -211,7 +211,7 @@ else:  # voice (default) — существующий flow: get_file → STT
   `document_provider`, иначе `KeyError` в `_process_voice`.
 - **Идемпотентность не изменилась**: `max_message_id` UNIQUE и
   `tasks.voice_message_id` UNIQUE защищают все типы входа.
-- **tesseract-ocr — системная зависимость**: в `Dockerfile` уже есть
+- **tesseract-ocr — системная зависимость**: в `deploy/Dockerfile` уже есть
   (`tesseract-ocr`, `tesseract-ocr-rus`, `tesseract-ocr-eng`); для локальной
   разработки нужен `apt-get install tesseract-ocr tesseract-ocr-rus`.
 - **Лимит текста 4096** (`MAX_TEXT_LENGTH`): пустой/пробельный текст → `400`

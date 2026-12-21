@@ -29,7 +29,7 @@ flowchart LR
 ```
 
 Источник: `main.py`, `worker.py`, `max_integration/webhook.py`,
-`max_integration/events.py`, `tasks_app/websocket.py`, `docker-compose.yml`.
+`max_integration/events.py`, `tasks_app/websocket.py`, `deploy/docker-compose.yml`.
 Та же схема (в упрощённом виде) есть в [README.md](../README.md#архитектура).
 
 ## Sequence: голосовое → задача
@@ -128,7 +128,7 @@ MAX, статус в Redis, `ws:events`) не меняется. Подробно
 | PostgreSQL | Основное хранилище (`users`, `max_bots`, `voice_messages`, `tasks`) | `database.py`, `shared.py`, `migrations/` | [ADR-0002](adr/0002-sqlalchemy-2-async.md), [ADR-0010](adr/0010-postgresql-vs-sqlite.md) |
 | Шифрование | Шифрование/расшифровка `bot_token` и `webhook_secret` | `services/crypto.py` | [ADR-0007](adr/0007-fernet-encryption.md) |
 | Логирование | JSON-логи с `request_id` через `ContextVar` | `services/logging.py` | [ADR-0012](adr/0012-structured-json-logging.md) |
-| Инфраструктура | Postgres, Redis, api, arq-worker, Traefik | `docker-compose.yml`, `Dockerfile`, `entrypoint.sh` | [operations/deployment.md](operations/deployment.md) |
+| Инфраструктура | Postgres, Redis, api, arq-worker, существующий Traefik | `deploy/docker-compose.yml`, `deploy/Dockerfile`, `entrypoint.sh` | [operations/deployment.md](operations/deployment.md) |
 
 ## Почему так: ключевые решения
 

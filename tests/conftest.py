@@ -1,10 +1,17 @@
 import os
 
+# JWT_SECRET задаётся до импорта config: валидатор отклоняет дефолтный
+# секрет, а settings создаётся на этапе импорта модуля.
+os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-not-used-in-production")
+
 import pytest
 from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.pool import NullPool, StaticPool
 
 import max_integration.models  # noqa: F401
@@ -42,6 +49,20 @@ def test_fernet_key(monkeypatch):
     monkeypatch.setattr(settings, "fernet_key", Fernet.generate_key().decode())
 
 
+@pytest.fixture(autouse=True)
+def reset_rate_limits():
+    """Счётчики rate-limit чистятся между тестами.
+
+    Иначе REGISTER_RULE (5/час по IP) срабатывает на 6-м тесте и
+    ломает регистрацию — все тесты приходят с одного IP.
+    """
+    from services import ratelimit
+
+    ratelimit._local_counters.clear()
+    yield
+    ratelimit._local_counters.clear()
+
+
 @pytest.fixture
 async def db_engine():
     if IS_POSTGRES:
@@ -52,10 +73,7 @@ async def db_engine():
         )
         async with engine.begin() as conn:
             await conn.execute(
-                text(
-                    f"TRUNCATE TABLE {table_names} "
-                    "RESTART IDENTITY CASCADE"
-                )
+                text(f"TRUNCATE TABLE {table_names} RESTART IDENTITY CASCADE")
             )
         return
 

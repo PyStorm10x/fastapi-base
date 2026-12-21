@@ -5,6 +5,7 @@ Revises: a7c9d1e2f3b4
 Create Date: 2026-12-18 02:00:00.000000
 
 """
+
 from typing import Sequence, Union
 
 import sqlalchemy as sa
@@ -28,9 +29,7 @@ def upgrade() -> None:
                 server_default="voice",
             )
         )
-        batch_op.add_column(
-            sa.Column("text_content", sa.Text(), nullable=True)
-        )
+        batch_op.add_column(sa.Column("text_content", sa.Text(), nullable=True))
         batch_op.add_column(
             sa.Column(
                 "original_filename",

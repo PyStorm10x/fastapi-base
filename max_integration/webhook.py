@@ -20,12 +20,11 @@ logger = logging.getLogger(__name__)
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
 MAX_DOCUMENT_SIZE_BYTES = 20 * 1024 * 1024
 MAX_TEXT_LENGTH = 4096
+MAX_MID_LEN = 128  # voice_messages.max_message_id
 
 # Поддерживаемые расширения документов. .xls принимается на webhook,
 # но отклоняется воркером (MSG_XLS_UNSUPPORTED).
-SUPPORTED_DOCUMENT_EXTENSIONS = frozenset(
-    {"pdf", "docx", "txt", "csv", "xlsx", "xls"}
-)
+SUPPORTED_DOCUMENT_EXTENSIONS = frozenset({"pdf", "docx", "txt", "csv", "xlsx", "xls"})
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
@@ -57,10 +56,21 @@ async def verify_max_secret(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Invalid secret"
         ) from exc
-    if not hmac.compare_digest(x_max_bot_api_secret, expected):
+    # compare_digest со str требует ASCII; заголовок с UTF-8 байтами
+    # иначе дал бы TypeError → 500 вместо 403.
+    try:
+        if not hmac.compare_digest(
+            x_max_bot_api_secret.encode("utf-8"),
+            expected.encode("utf-8"),
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Invalid secret",
+            )
+    except UnicodeError:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Invalid secret"
-        )
+        ) from None
     return bot
 
 
@@ -110,9 +120,7 @@ def _document_extension_unsupported(filename: str | None) -> bool:
     dot = filename.rfind(".")
     if dot < 0:
         return True
-    return filename[dot + 1:].lower() not in (
-        SUPPORTED_DOCUMENT_EXTENSIONS
-    )
+    return filename[dot + 1 :].lower() not in (SUPPORTED_DOCUMENT_EXTENSIONS)
 
 
 @router.post("/max/{user_id}")
@@ -143,9 +151,7 @@ async def max_webhook(
     )
 
     if update_type != "message_created":
-        logger.info(
-            "webhook user_id=%s stage=ignored reason=update_type", user_id
-        )
+        logger.info("webhook user_id=%s stage=ignored reason=update_type", user_id)
         return {"ok": True}
 
     message = payload.get("message") or {}
@@ -156,6 +162,10 @@ async def max_webhook(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid update: missing message mid",
         )
+    # Колонка String(128): обрезаем, иначе PostgreSQL вернёт DataError,
+    # который не ловится как IntegrityError и даст 500 с бесконечным
+    # ретраем со стороны MAX.
+    max_message_id = str(max_message_id)[:MAX_MID_LEN]
 
     attachment = _extract_media(body)
     attachment_payload = (attachment or {}).get("payload") or {}
@@ -172,8 +182,7 @@ async def max_webhook(
         )
         if file_size > size_limit:
             logger.warning(
-                "webhook user_id=%s mid=%s stage=ignored "
-                "reason=file_too_large",
+                "webhook user_id=%s mid=%s stage=ignored reason=file_too_large",
                 user_id,
                 max_message_id,
             )
@@ -189,9 +198,7 @@ async def max_webhook(
             "file": "document",
         }[attachment.get("type")]
         # file_id в нашей схеме = token вложения MAX (постоянный ID медиа).
-        file_id = attachment_payload.get("token") or attachment_payload.get(
-            "url"
-        )
+        file_id = attachment_payload.get("token") or attachment_payload.get("url")
         if not file_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -199,9 +206,7 @@ async def max_webhook(
             )
         original_filename: str | None = None
         if message_type == "document":
-            original_filename = _extract_document_filename(
-                attachment_payload
-            )
+            original_filename = _extract_document_filename(attachment_payload)
             if _document_extension_unsupported(original_filename):
                 logger.info(
                     "webhook user_id=%s mid=%s stage=ignored "
@@ -216,8 +221,7 @@ async def max_webhook(
         raw_text = body.get("text")
         if raw_text is None:
             logger.info(
-                "webhook user_id=%s mid=%s stage=ignored "
-                "reason=no_supported_media",
+                "webhook user_id=%s mid=%s stage=ignored reason=no_supported_media",
                 user_id,
                 max_message_id,
             )
@@ -246,9 +250,12 @@ async def max_webhook(
         chat_id = sender.get("user_id")
     chat_id_str = str(chat_id) if chat_id is not None else None
 
+    # Фильтр по user_id обязателен: mid уникален в рамках бота,
+    # но не глобально — иначе пользователь B найдёт запись A.
     voice_message = await session.scalar(
         select(VoiceMessage).where(
-            VoiceMessage.max_message_id == max_message_id
+            VoiceMessage.user_id == user_id,
+            VoiceMessage.max_message_id == max_message_id,
         )
     )
     if voice_message is None:
@@ -271,9 +278,22 @@ async def max_webhook(
             await session.rollback()
             voice_message = await session.scalar(
                 select(VoiceMessage).where(
-                    VoiceMessage.max_message_id == max_message_id
+                    VoiceMessage.user_id == user_id,
+                    VoiceMessage.max_message_id == max_message_id,
                 )
             )
+            if voice_message is None:
+                # Конкурент удалил строку между конфликтом и повторным
+                # select — иначе обращение к .id ниже дало бы AttributeError.
+                logger.warning(
+                    "webhook user_id=%s mid=%s stage=error voice_message_vanished",
+                    user_id,
+                    max_message_id,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Concurrent update",
+                ) from None
     elif voice_message.chat_id is None and chat_id_str is not None:
         voice_message.chat_id = chat_id_str
         await session.commit()
@@ -281,7 +301,7 @@ async def max_webhook(
     # Источник правды идемпотентности — tasks.voice_message_id (UNIQUE):
     # если задача уже есть, событие обработано и повторно не ставим.
     existing_task = await tasks_repository.get_by_voice_message_id(
-        session, voice_message.id
+        session, voice_message.id, user_id
     )
     if existing_task is not None:
         logger.info(
@@ -304,9 +324,7 @@ async def max_webhook(
         )
 
     request_id = getattr(request.state, "request_id", None)
-    await arq_pool.enqueue_job(
-        "process_voice", voice_message.id, request_id
-    )
+    await arq_pool.enqueue_job("process_voice", voice_message.id, request_id)
     # Redis-статус — best-effort: при недоступном Redis всё равно enqueue.
     await set_voice_status(
         getattr(request.app.state, "redis", None),

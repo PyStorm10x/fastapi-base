@@ -2,45 +2,51 @@
 
 ## TL;DR
 
-Деплой — Linux VPS с Docker и Docker Compose. Нужны: домен с A-записью на
-IP сервера, `.env` с секретами и `DOMAIN`/`ACME_EMAIL`, файл `acme.json` с
-правами `600`, затем `docker compose up -d --build`. Traefik (v3.5) получает
-TLS-сертификат Let's Encrypt по TLS-challenge и проксирует HTTPS на `api:8000`;
-`api` и `arq-worker` ждут healthy `postgres`/`redis`, `api` при старте делает
-`alembic upgrade head`. Пошаговый чек-лист — в
+Production-сервер аналогичен примеру `sentinel/`: на нём уже работает
+Traefik, подключённый к внешней docker-сети `web` (порты 80/443 заняты им).
+Проект клонируется в `/opt/voice-task`; конфигурация деплоя лежит в `deploy/`:
+`docker-compose.yml`, `Dockerfile`, `.env.example`, `deploy.sh`.
+
+Push в `main` запускает GitHub Actions: тесты → сборка образа → публикация в
+Docker Hub (`voice-task`) → SSH-деплой на сервер (`git pull`,
+`docker compose pull`, `up -d --no-build`) → Telegram-уведомление. Вручную на
+сервере: `bash deploy/deploy.sh`. Пошаговый чек-лист — в
 [../VPS_CHECKLIST.md](../VPS_CHECKLIST.md).
 
 ## Что нужно
 
 | Ресурс | Требование |
 |---|---|
-| VPS | Linux (Ubuntu/Debian), Docker Engine + Docker Compose v2, открытые порты **80** и **443** |
-| Домен | A-запись на IP VPS; `DOMAIN` в `.env` |
-| Email | `ACME_EMAIL` для Let's Encrypt |
+| VPS | Linux (Ubuntu/Debian), Docker Engine + Docker Compose v2 |
+| Traefik | Уже запущенный Traefik с entrypoint `websecure` и certresolver `letsencrypt`, подключённый к сети `web` (или другой — тогда задайте `TRAEFIK_NETWORK`) |
+| Домен | A-запись на IP VPS; `DOMAIN` в `deploy/.env` |
 | Секреты | `JWT_SECRET` (≥32 случайных символа), `FERNET_KEY` (валидный ключ Fernet), `GIGACHAT_CREDENTIALS` (base64 `client_id:client_secret`) |
 | `MAX_WEBHOOK_BASE_URL` | `https://<DOMAIN>` — MAX требует публичный HTTPS |
 | `SALUTE_API_KEY` | опционально (для fallback STT) |
 | `STT_PROVIDER` | `gigaam` / `salutespeech` / `stub` |
+| GitHub Secrets | `DOCKER_USERNAME`, `DOCKER_PASSWORD`, `HOST`, `USER`, `SSH_KEY`, `TELEGRAM_TO`, `TELEGRAM_TOKEN` |
 
 ## Архитектура на VPS
 
-`docker-compose.yml` поднимает 5 сервисов:
+`deploy/docker-compose.yml` поднимает 4 сервиса (без собственного Traefik):
 
 | Сервис | Образ / сборка | Назначение |
 |---|---|---|
 | `postgres` | `postgres:16-alpine` | БД, volume `postgres_data`, healthcheck `pg_isready` |
 | `redis` | `redis:7-alpine`, `--appendonly yes` | очередь ARQ, Pub/Sub, статусы, volume `redis_data` |
-| `api` | `build: .` | FastAPI (`uvicorn main:app --host 0.0.0.0 --port 8000`), метки Traefik для `Host(${DOMAIN})` |
-| `arq-worker` | `build: .`, `command: ["arq", "worker.WorkerSettings"]` | обработка голосовых |
-| `traefik` | `traefik:v3.5` | 80→443 редирект, TLS Let's Encrypt (TLS-challenge), `acme.json` |
+| `api` | `${DOCKER_USERNAME}/voice-task:latest` | FastAPI (`uvicorn main:app --host 0.0.0.0 --port 8000`), метки Traefik для `Host(${DOMAIN})`, сеть `web` |
+| `arq-worker` | `${DOCKER_USERNAME}/voice-task:latest`, `command: ["arq", "worker.WorkerSettings"]` | обработка голоса, медиа и документов |
 
 `api` и `arq-worker` получают `DB_URL` и `REDIS_URL` с хостами `postgres` и
-`redis` (переопределяются в `environment` compose поверх `env_file: .env`).
+`redis` (переопределяются в `environment` compose поверх `env_file`).
+Traefik из внешней сети `web` проксирует HTTPS на `api:8000`; сертификат
+Let's Encrypt выдаёт существующий Traefik.
 
-Dockerfile — двухстадийный (`python:3.12-slim`): venv в builder, копирование
-в runtime, запуск от пользователя `app` (uid 1000), `ENTRYPOINT
+`deploy/Dockerfile` — двухстадийный (`python:3.12-slim`): venv в builder,
+копирование в runtime, запуск от пользователя `app` (uid 1000), `ENTRYPOINT
 ["/app/entrypoint.sh"]` → `alembic upgrade head` → `exec "$@"` (`CMD` —
-uvicorn).
+uvicorn; для воркера `command` переопределён на `arq`). Один образ
+`voice-task` используется и для `api`, и для `arq-worker`.
 
 ## Шаг 1: DNS
 
@@ -59,21 +65,27 @@ sudo apt-get update
 sudo apt-get install -y docker.io docker-compose-plugin
 sudo systemctl enable --now docker
 
+# Сеть должна существовать: её использует уже запущенный Traefik.
+docker network inspect web >/dev/null 2>&1 || docker network create web
+
 git clone <repo-url> /opt/voice-task
 cd /opt/voice-task
 ```
 
-## Шаг 3: `.env`
+## Шаг 3: `deploy/.env`
 
 ```bash
-cp .env.example .env
+cp .env.example deploy/.env
 ```
 
 Обязательно заполнить:
 
 ```env
-DB_URL=postgresql+asyncpg://app:app@postgres:5432/app   # переопределяется compose
-REDIS_URL=redis://redis:6379/0                          # переопределяется compose
+DOCKER_USERNAME=pystorm10x   # должен совпадать с GitHub secret DOCKER_USERNAME
+DOMAIN=<ваш домен>
+TRAEFIK_NETWORK=web          # сеть, к которой подключён существующий Traefik
+TRAEFIK_ENTRYPOINT=websecure
+TRAEFIK_CERTRESOLVER=letsencrypt
 JWT_SECRET=<случайная строка >= 32 символов>
 JWT_EXPIRE_MINUTES=60
 FERNET_KEY=<валидный Fernet-ключ>
@@ -84,12 +96,13 @@ SALUTE_API_KEY=                # опционально
 MAX_API_BASE_URL=https://botapi.max.ru
 MAX_WEBHOOK_BASE_URL=https://<DOMAIN>
 LOG_LEVEL=INFO
-DOMAIN=<ваш домен>
-ACME_EMAIL=<email для Let's Encrypt>
 POSTGRES_USER=app
 POSTGRES_PASSWORD=<надёжный пароль>
 POSTGRES_DB=app
 ```
+
+`DB_URL` и `REDIS_URL` в `deploy/docker-compose.yml` переопределяются на
+хосты `postgres` и `redis` автоматически.
 
 Генерация ключей:
 
@@ -101,97 +114,141 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 Права на `.env`:
 
 ```bash
-chmod 600 .env
+chmod 600 deploy/.env
 ```
 
-> Пароль `POSTGRES_PASSWORD` в `.env` влияет на `DB_URL` в compose: он
-> подставляется в `postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}`.
+> Пароль `POSTGRES_PASSWORD` в `deploy/.env` подставляется в `DB_URL`:
+> `postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}`.
 > Если меняете пароль — меняйте его до первого запуска (или меняйте и
 > `POSTGRES_PASSWORD`, и пересоздавайте volume).
 
-## Шаг 4: `acme.json`
+## Шаг 4: GitHub Actions
 
-```bash
-touch acme.json
-chmod 600 acme.json
-```
+Добавьте secrets в настройках репозитория:
 
-На Linux права должны быть строго `600` — Traefik отклоняет `acme.json` с
-другими правами. Файл смонтирован в контейнер Traefik как
-`./acme.json:/acme.json` (`docker-compose.yml:74`).
+| Secret | Назначение |
+|---|---|
+| `DOCKER_USERNAME` / `DOCKER_PASSWORD` | Docker Hub (логин и access token) |
+| `HOST` / `USER` / `SSH_KEY` | SSH-доступ к серверу для деплоя |
+| `TELEGRAM_TO` / `TELEGRAM_TOKEN` | уведомления об успехе/ошибке деплоя |
+
+Pipeline на push в `main`:
+
+1. `test-sqlite`, `test-postgres` — ruff и pytest.
+2. `docker-build` — сборка образов и smoke-тест импорта приложения.
+3. `publish` — push образа `voice-task` в Docker Hub (`latest` и SHA
+   коммита).
+4. `deploy` — `git pull --ff-only`, `docker compose pull`, `up -d --no-build`
+   в `/opt/voice-task`.
+5. `notify` / `notify-failure` — сообщение в Telegram.
 
 ## Шаг 5: запуск
 
+Автоматически — push в `main` (см. шаг 4). Вручную на сервере:
+
 ```bash
-docker compose config          # проверить синтаксис и подстановку переменных
-docker compose up -d --build
-docker compose ps              # все сервисы Up / healthy
+cd /opt/voice-task
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env config
+bash deploy/deploy.sh
+```
+
+`deploy/deploy.sh` проверяет наличие `deploy/.env` и сети Traefik, собирает
+образы локально (`up -d --build`), ждёт `https://<DOMAIN>/health` и выводит
+адреса портала/документации. Для деплоя готовых образов из Docker Hub:
+
+```bash
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env pull
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --no-build
 ```
 
 Порядок старта: `postgres`/`redis` healthy → `api` (entrypoint применяет
-миграции) и `arq-worker` → Traefik регистрирует роутер по меткам `api`.
+миграции) и `arq-worker` → существующий Traefik регистрирует роутер по меткам
+`api`.
 
 ## Шаг 6: проверка после старта
 
 1. **`/health`:**
 
    ```bash
-   curl -k https://<DOMAIN>/health
+   curl -fsS https://<DOMAIN>/health
    # → {"status":"ok"}
    ```
 
-   `/health` (`main.py:98–100`) проверяет только, что приложение отвечает —
+   `/health` (`main.py`) проверяет только, что приложение отвечает —
    не проверяет БД и Redis.
 
-2. **Сертификат Traefik:**
+2. **Контейнеры:**
 
    ```bash
-   docker compose logs traefik | grep -i "certificate obtained"
+   docker compose -f deploy/docker-compose.yml --env-file deploy/.env ps
+   ```
+
+   `postgres` и `redis` — healthy; `api` и `arq-worker` — Up.
+
+3. **Сертификат существующего Traefik:**
+
+   ```bash
+   docker logs <traefik-container> 2>&1 | grep -i "certificate obtained"
    ```
 
    Должно быть сообщение об успешном получении сертификата; ошибки — см.
    [troubleshooting.md](troubleshooting.md).
 
-3. **Логи API:**
+4. **Логи API:**
 
    ```bash
-   docker compose logs api | tail -50
+   docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api | tail -50
    ```
 
    В логах JSON-записи (`timestamp`, `level`, `event`, ...). Норма — нет
    `ARQ pool is unavailable at startup`; если есть — Redis не был доступен.
 
-4. **Регистрация через браузер:** открыть `https://<DOMAIN>/register`,
+5. **Регистрация через браузер:** открыть `https://<DOMAIN>/register`,
    зарегистрироваться, войти на `/login` → попадёте на `/portal/tasks`.
 
-5. **Настройка MAX-бота:** в настройках портала (или через API
+6. **Настройка MAX-бота:** в настройках портала (или через API
    `PUT /settings/max`) указать `bot_token` и `webhook_secret`. Бэкенд
    вызовет `getMe`, зарегистрирует webhook
    `https://<DOMAIN>/webhooks/max/{user_id}` и сохранит настройки.
 
-6. **Голосовое в MAX → задача:** отправить боту голосовое в MAX; в портале
+7. **Голосовое в MAX → задача:** отправить боту голосовое в MAX; в портале
    задача должна появиться (или в `GET /tasks`).
 
-7. **Идемпотентность и изоляция** — см. [../VPS_CHECKLIST.md](../VPS_CHECKLIST.md).
+8. **Идемпотентность и изоляция** — см. [../VPS_CHECKLIST.md](../VPS_CHECKLIST.md).
 
-## Почему не проверено локально
+## Локальный запуск и production
+
+Локальный запуск — без Docker-стека приложения: PostgreSQL и Redis можно
+поднять отдельными контейнерами (`docker run`), а `uvicorn` и `arq` запустить
+из venv. Подробно — [../development/setup.md](../development/setup.md).
+
+Production-сервер с уже работающим Traefik использует
+`deploy/docker-compose.yml` — без сервиса Traefik, с внешней сетью `web` и
+образом `voice-task` из Docker Hub. Корневого `docker-compose.yml` в проекте
+нет: вся деплой-инфраструктура собрана в `deploy/`.
 
 Docker Desktop на Windows: провайдер Traefik может получать `400` от
 `docker.sock` (новые версии Docker Engine) и не видеть метки контейнеров; а
-bind-mount `acme.json` отдаёт права `777`, и Traefik отклоняет такой файл
-(README, «Известные проблемы»). Поэтому полноценный деплой проверен только на
-Linux VPS со стандартным `/var/run/docker.sock`.
+bind-mount `acme.json` отдаёт права `777`, и Traefik отклоняет такой файл.
+Поэтому полноценный деплой проверен только на Linux VPS со стандартным
+`/var/run/docker.sock`.
 
 ## Обновление и откат
 
+Автоматически — push в `main`. Вручную:
+
 ```bash
-git pull
-docker compose up -d --build      # api применит новые миграции через entrypoint.sh
+cd /opt/voice-task
+git pull --ff-only
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env pull
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --no-build
+# api применит новые миграции через entrypoint.sh
 ```
 
-Откат кода — `git checkout <тег>` и повторный `up -d --build`. Откат миграции
-— `docker compose exec api alembic downgrade -1` (осторожно: проверить
-`downgrade()` в конкретной миграции).
+Откат кода — `git checkout <тег>` и повторный `up -d --build` (или сборка и
+push нужного тега образа). Откат миграции — `docker compose -f
+deploy/docker-compose.yml --env-file deploy/.env exec api alembic downgrade -1`
+(осторожно: проверить `downgrade()` в конкретной миграции).
 
 ## Связанные документы
 
@@ -199,7 +256,7 @@ docker compose up -d --build      # api применит новые миграц
 - [monitoring.md](monitoring.md) — логи, `/health`, что смотреть
 - [troubleshooting.md](troubleshooting.md) — типовые проблемы
 - [security.md](security.md) — секреты, HTTPS, Fernet, ротация
-- [backup.md](backup.md) — бэкап PostgreSQL, Redis, `acme.json`
+- [backup.md](backup.md) — бэкап PostgreSQL, Redis, `deploy/.env`, `acme.json` (внешний Traefik)
 - [../development/setup.md](../development/setup.md) — локальный запуск
 - [../adr/0001-fastapi-as-core.md](../adr/0001-fastapi-as-core.md)
 - [../adr/0010-postgresql-vs-sqlite.md](../adr/0010-postgresql-vs-sqlite.md)

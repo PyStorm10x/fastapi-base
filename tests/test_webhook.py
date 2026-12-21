@@ -39,17 +39,13 @@ def _voice_update(
                 "mid": mid,
                 "seq": 1,
                 "text": None,
-                "attachments": [
-                    {"type": attachment_type, "payload": payload}
-                ],
+                "attachments": [{"type": attachment_type, "payload": payload}],
             },
         },
     }
 
 
-def _text_update(
-    mid: str = "msg-text", text: str | None = "привет"
-) -> dict:
+def _text_update(mid: str = "msg-text", text: str | None = "привет") -> dict:
     return {
         "update_type": "message_created",
         "timestamp": 123,
@@ -84,9 +80,7 @@ def _attachment_update(
                 "mid": mid,
                 "seq": 1,
                 "text": None,
-                "attachments": [
-                    {"type": attachment_type, "payload": payload}
-                ],
+                "attachments": [{"type": attachment_type, "payload": payload}],
             },
         },
     }
@@ -219,15 +213,11 @@ async def test_duplicate_creates_single_voice_message(client, bot_user, pool):
     assert second.status_code == 200
 
     async with bot_user["factory"]() as session:
-        count = await session.scalar(
-            select(func.count()).select_from(VoiceMessage)
-        )
+        count = await session.scalar(select(func.count()).select_from(VoiceMessage))
         assert count == 1
 
 
-async def test_arq_unavailable_returns_503_and_retry_enqueues(
-    client, bot_user, pool
-):
+async def test_arq_unavailable_returns_503_and_retry_enqueues(client, bot_user, pool):
     from main import app
 
     app.state.arq_pool = None
@@ -263,9 +253,7 @@ async def test_large_file_ignored(client, bot_user, pool):
     assert response.json() == {"ok": True}
     assert pool.jobs == []
     async with bot_user["factory"]() as session:
-        count = await session.scalar(
-            select(func.count()).select_from(VoiceMessage)
-        )
+        count = await session.scalar(select(func.count()).select_from(VoiceMessage))
         assert count == 0
 
 
@@ -334,9 +322,7 @@ async def test_image_message_accepted(client, bot_user, pool):
 async def test_photo_alias_accepted_as_image(client, bot_user, pool):
     response = await client.post(
         "/webhooks/max/1",
-        json=_attachment_update(
-            "msg-photo", "photo", {"token": "tok-photo"}
-        ),
+        json=_attachment_update("msg-photo", "photo", {"token": "tok-photo"}),
         headers=_headers("hook-secret"),
     )
     assert response.status_code == 200
@@ -354,9 +340,7 @@ async def test_photo_alias_accepted_as_image(client, bot_user, pool):
     "filename",
     ["receipt.pdf", "report.xlsx", "legacy.xls", "notes.txt", "data.csv"],
 )
-async def test_document_accepted(
-    client, bot_user, pool, filename
-):
+async def test_document_accepted(client, bot_user, pool, filename):
     response = await client.post(
         "/webhooks/max/1",
         json=_attachment_update(
@@ -396,18 +380,14 @@ async def test_unsupported_document_ignored(client, bot_user, pool):
     assert response.json() == {"ok": True}
     assert pool.jobs == []
     async with bot_user["factory"]() as session:
-        count = await session.scalar(
-            select(func.count()).select_from(VoiceMessage)
-        )
+        count = await session.scalar(select(func.count()).select_from(VoiceMessage))
         assert count == 0
 
 
 async def test_document_without_filename_accepted(client, bot_user, pool):
     response = await client.post(
         "/webhooks/max/1",
-        json=_attachment_update(
-            "msg-doc-nofn", "document", {"token": "tok-nofn"}
-        ),
+        json=_attachment_update("msg-doc-nofn", "document", {"token": "tok-nofn"}),
         headers=_headers("hook-secret"),
     )
     assert response.status_code == 200
@@ -434,9 +414,7 @@ async def test_large_image_ignored(client, bot_user, pool):
     assert response.status_code == 200
     assert pool.jobs == []
     async with bot_user["factory"]() as session:
-        count = await session.scalar(
-            select(func.count()).select_from(VoiceMessage)
-        )
+        count = await session.scalar(select(func.count()).select_from(VoiceMessage))
         assert count == 0
 
 
@@ -453,9 +431,7 @@ async def test_large_document_ignored(client, bot_user, pool):
     assert response.status_code == 200
     assert pool.jobs == []
     async with bot_user["factory"]() as session:
-        count = await session.scalar(
-            select(func.count()).select_from(VoiceMessage)
-        )
+        count = await session.scalar(select(func.count()).select_from(VoiceMessage))
         assert count == 0
 
 
@@ -473,9 +449,7 @@ async def test_document_within_20mb_accepted(client, bot_user, pool):
     assert len(pool.jobs) == 1
 
 
-async def test_attachment_without_file_id_returns_400(
-    client, bot_user, pool
-):
+async def test_attachment_without_file_id_returns_400(client, bot_user, pool):
     response = await client.post(
         "/webhooks/max/1",
         json=_attachment_update("msg-nofile", "image", {}),
@@ -487,25 +461,19 @@ async def test_attachment_without_file_id_returns_400(
 async def test_unsupported_media_ignored(client, bot_user, pool):
     response = await client.post(
         "/webhooks/max/1",
-        json=_attachment_update(
-            "msg-sticker", "sticker", {"sticker_id": "1"}
-        ),
+        json=_attachment_update("msg-sticker", "sticker", {"sticker_id": "1"}),
         headers=_headers("hook-secret"),
     )
     assert response.status_code == 200
     assert response.json() == {"ok": True}
     assert pool.jobs == []
     async with bot_user["factory"]() as session:
-        count = await session.scalar(
-            select(func.count()).select_from(VoiceMessage)
-        )
+        count = await session.scalar(select(func.count()).select_from(VoiceMessage))
         assert count == 0
 
 
 async def test_attachment_priority_over_text(client, bot_user, pool):
-    update = _attachment_update(
-        "msg-mixed", "image", {"token": "tok-mixed"}
-    )
+    update = _attachment_update("msg-mixed", "image", {"token": "tok-mixed"})
     update["message"]["body"]["text"] = "подпись к картинке"
     response = await client.post(
         "/webhooks/max/1",
@@ -520,9 +488,7 @@ async def test_attachment_priority_over_text(client, bot_user, pool):
         assert voice.message_type == "image"
 
 
-async def test_arq_unavailable_text_returns_503(
-    client, bot_user, pool
-):
+async def test_arq_unavailable_text_returns_503(client, bot_user, pool):
     from main import app
 
     app.state.arq_pool = None

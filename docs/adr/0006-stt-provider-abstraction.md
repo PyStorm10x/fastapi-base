@@ -57,7 +57,7 @@ SaluteSpeech (Сбер) прекратил продажу новых пакет�
   недоступности primary (ждём таймаут, затем secondary).
 - `GigaAMProvider` по умолчанию ходит на `localhost:8001` — в Docker это
   означает, что GigaAM должен быть доступен из контейнера воркера; в
-  `docker-compose.yml` отдельного сервиса GigaAM нет (нужен внешний
+  `deploy/docker-compose.yml` отдельного сервиса GigaAM нет (нужен внешний
   адрес/переменная `GIGAAM_URL`).
 - Класс `STTUnavailable` не хранит, какой именно провайдер упал; в логах
   видно только `stage=stt_failed error=STTUnavailable`.

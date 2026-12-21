@@ -28,7 +28,5 @@ async def set_voice_status(
         )
         return True
     except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "Failed to set voice status in Redis: %s", type(exc).__name__
-        )
+        logger.warning("Failed to set voice status in Redis: %s", type(exc).__name__)
         return False

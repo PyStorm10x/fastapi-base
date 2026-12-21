@@ -4,9 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from users_app.models import User
 
 
-async def create_user(
-    session: AsyncSession, email: str, hashed_password: str
-) -> User:
+async def create_user(session: AsyncSession, email: str, hashed_password: str) -> User:
     user = User(email=email, hashed_password=hashed_password)
     session.add(user)
     await session.commit()

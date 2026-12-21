@@ -70,7 +70,9 @@ voice_message_id: Mapped[int | None] = mapped_column(
 Проверка в **webhook** (`max_integration/webhook.py:177–186`):
 
 ```python
-existing_task = await tasks_repository.get_by_voice_message_id(session, voice_message.id)
+existing_task = await tasks_repository.get_by_voice_message_id(
+    session, voice_message.id
+)
 if existing_task is not None:
     logger.info("webhook user_id=%s mid=%s stage=ignored reason=duplicate", ...)
     return {"ok": True}
@@ -211,7 +213,7 @@ flowchart TD
   — дублей быть не должно.
 - `psql ... -c "SELECT voice_message_id, count(*) FROM tasks WHERE voice_message_id IS NOT NULL GROUP BY 1 HAVING count(*) > 1;"`
   — дублей быть не должно.
-- `docker compose logs api | grep 'reason=duplicate'`.
+- `docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api | grep 'reason=duplicate'`.
 
 ## Как расширить
 

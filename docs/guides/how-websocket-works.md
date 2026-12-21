@@ -84,6 +84,7 @@ class ConnectionManager:
             except Exception:
                 self.disconnect(user_id, websocket)
 
+
 ws_manager = ConnectionManager()
 ```
 
@@ -202,8 +203,8 @@ Pub/Sub не хранит сообщения: если FastAPI был перез
     /tasks`) работает только в том процессе, который обработал запрос: сокеты
     других экземпляров его не получат.
   - Как избежать: держать один `api`-контейнер (как в
-    `docker-compose.yml`) или публиковать REST-события тоже через Redis
-    Pub/Sub.
+    `deploy/docker-compose.yml`) или публиковать REST-события тоже через
+    Redis Pub/Sub.
 
 ## Как отладить
 
@@ -215,7 +216,7 @@ Pub/Sub не хранит сообщения: если FastAPI был перез
   reconnect после ошибки Redis.
 - `pytest tests/test_worker_events.py -k graceful_shutdown` — отмена
   подписчика без ошибок.
-- `docker compose logs api | grep -E 'ws event|Redis subscriber'`.
+- `docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api | grep -E 'ws event|Redis subscriber'`.
 - `redis-cli SUBSCRIBE ws:events` — посмотреть события в реальном времени
   (откроет подписку в терминале; Ctrl+C для выхода).
 

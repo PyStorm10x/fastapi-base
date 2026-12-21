@@ -45,9 +45,7 @@ def fake_max():
 
 
 async def _auth_headers(client, email: str) -> dict[str, str]:
-    await client.post(
-        "/auth/register", json={"email": email, "password": "secret123"}
-    )
+    await client.post("/auth/register", json={"email": email, "password": "secret123"})
     login = await client.post(
         "/auth/login", data={"username": email, "password": "secret123"}
     )
@@ -107,7 +105,12 @@ async def test_max_api_unavailable_returns_503(client, fake_max):
     assert read.json()["has_token"] is False
 
 
-async def test_set_webhook_failure_returns_503_and_not_saved(client, fake_max):
+async def test_set_webhook_failure_returns_503_and_deactivates(client, fake_max):
+    """Сбой set_webhook после commit → 503 и is_active=False.
+
+    Бот сохраняется (иначе пользователь не увидел бы, что ввёл токен),
+    но деактивируется, чтобы воркер не принимал от него события.
+    """
     fake_max.webhook_error = MaxAPIUnavailable("webhook failed")
     headers = await _auth_headers(client, "webhookfail@example.com")
     response = await client.put(
@@ -118,9 +121,11 @@ async def test_set_webhook_failure_returns_503_and_not_saved(client, fake_max):
     assert response.status_code == 503
     read = await client.get("/settings/max", headers=headers)
     assert read.json() == {
-        "max_bot_id": None,
+        # getMe отработал до set_webhook, а commit — до set_webhook,
+        # поэтому max_bot_id уже сохранён.
+        "max_bot_id": "max-bot-42",
         "is_active": False,
-        "has_token": False,
+        "has_token": True,
     }
 
 
@@ -155,9 +160,7 @@ async def test_repeat_put_updates_existing_row(client, fake_max, db_engine):
 
     factory = async_sessionmaker(db_engine, expire_on_commit=False)
     async with factory() as session:
-        count = await session.scalar(
-            select(func.count()).select_from(MaxBot)
-        )
+        count = await session.scalar(select(func.count()).select_from(MaxBot))
         assert count == 1
         bot = await session.scalar(select(MaxBot))
         assert bot.max_bot_id == "max-bot-99"
@@ -254,9 +257,7 @@ async def test_put_template_settings_unknown_returns_422(client):
 
 
 async def test_put_template_settings_requires_auth(client):
-    response = await client.put(
-        "/settings/template", json={"template": "crm_activity"}
-    )
+    response = await client.put("/settings/template", json={"template": "crm_activity"})
     assert response.status_code == 401
 
 

@@ -6,7 +6,7 @@
 `voice_message_id`), `/health` (только «приложение живо»), статусы в Redis
 `voice:{max_message_id}` (TTL 1 час) и логи ARQ-воркера. Метрик (Prometheus)
 и трейсинга нет — в конце документа перечислено, что можно добавить. Все
-логи приложения пишутся в stdout и доступны через `docker compose logs`.
+логи приложения пишутся в stdout и доступны через `docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs`.
 
 ## `/health`
 
@@ -70,31 +70,31 @@ curl -k https://<DOMAIN>/health
 
 ```bash
 # Все ошибки API
-docker compose logs api | grep '"level":"ERROR"'
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api | grep '"level":"ERROR"'
 
 # Все ошибки воркера
-docker compose logs arq-worker | grep '"level":"ERROR"'
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs arq-worker | grep '"level":"ERROR"'
 
 # Конкретная стадия
-docker compose logs arq-worker | grep 'stage=stt_failed'
-docker compose logs arq-worker | grep 'stage=llm_failed'
-docker compose logs api | grep 'stage=error'
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs arq-worker | grep 'stage=stt_failed'
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs arq-worker | grep 'stage=llm_failed'
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api | grep 'stage=error'
 
 # Вся цепочка одного запроса по request_id
-docker compose logs api arq-worker | grep '"request_id":"<uuid>"'
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api arq-worker | grep '"request_id":"<uuid>"'
 
 # Игнорированные webhook (не голос, дубликат, слишком большой файл)
-docker compose logs api | grep 'stage=ignored'
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api | grep 'stage=ignored'
 
 # Отказы webhook 403/404/503 — по событиям в логах
-docker compose logs api | grep 'arq_unavailable'
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api | grep 'arq_unavailable'
 ```
 
 Если установлен `jq`:
 
 ```bash
-docker compose logs api | jq 'select(.level=="ERROR")'
-docker compose logs api arq-worker | jq 'select(.request_id=="<uuid>")'
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api | jq 'select(.level=="ERROR")'
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api arq-worker | jq 'select(.request_id=="<uuid>")'
 ```
 
 ## Redis: статусы голосовых
@@ -111,9 +111,9 @@ docker compose logs api arq-worker | jq 'select(.request_id=="<uuid>")'
 Команды:
 
 ```bash
-docker compose exec redis redis-cli keys 'voice:*'
-docker compose exec redis redis-cli get 'voice:<max_message_id>'
-docker compose exec redis redis-cli ttl 'voice:<max_message_id>'
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec redis redis-cli keys 'voice:*'
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec redis redis-cli get 'voice:<max_message_id>'
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec redis redis-cli ttl 'voice:<max_message_id>'
 ```
 
 Важно: запись best-effort — при недоступном Redis статуса может не быть, а
@@ -126,9 +126,9 @@ docker compose exec redis redis-cli ttl 'voice:<max_message_id>'
 работает:
 
 ```bash
-docker compose ps arq-worker                 # Up
-docker compose logs -f arq-worker            # поток логов
-docker compose logs arq-worker | grep 'stage=stt_start'
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env ps arq-worker                 # Up
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs -f arq-worker            # поток логов
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs arq-worker | grep 'stage=stt_start'
 ```
 
 ARQ не имеет встроенного UI (Flower нет) — видно по логам задач и по
@@ -139,21 +139,22 @@ ARQ не имеет встроенного UI (Flower нет) — видно п�
 
 ```bash
 # Последние голосовые и их транскрипты
-docker compose exec postgres psql -U app -d app -c \
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec postgres psql -U app -d app -c \
   "SELECT id, max_message_id, chat_id, created_at FROM voice_messages ORDER BY id DESC LIMIT 10;"
 
 # Последние задачи
-docker compose exec postgres psql -U app -d app -c \
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec postgres psql -U app -d app -c \
   "SELECT id, user_id, voice_message_id, title, status FROM tasks ORDER BY id DESC LIMIT 10;"
 ```
 
 ## Docker Compose
 
 ```bash
-docker compose ps                       # статусы и health
-docker compose logs --tail=100 api      # последние логи API
-docker compose logs -f traefik          # сертификаты, роутеры
-docker compose logs traefik | grep -iE 'certificate|error'
+COMPOSE="docker compose -f deploy/docker-compose.yml --env-file deploy/.env"
+$COMPOSE ps                       # статусы и health
+$COMPOSE logs --tail=100 api      # последние логи API
+docker logs -f <traefik-container>          # сертификаты, роутеры (существующий Traefik)
+docker logs <traefik-container> 2>&1 | grep -iE 'certificate|error'
 ```
 
 ## Метрики: пока нет
@@ -167,8 +168,8 @@ docker compose logs traefik | grep -iE 'certificate|error'
 - `/health` с проверкой БД (`SELECT 1`) и Redis (`ping`) — но это меняет
   поведение, поэтому осознанно не сделано (см. выше);
 - экспорт JSON-логов в Loki/ELK — формат уже готов к парсингу;
-- healthcheck в `docker-compose.yml` для `api`/`arq-worker` (сейчас
-  healthcheck есть только у `postgres`/`redis`).
+- healthcheck для `arq-worker` (в `deploy/docker-compose.yml` healthcheck уже
+  есть у `postgres`, `redis` и `api`).
 
 ## Связанные документы
 

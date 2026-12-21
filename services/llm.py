@@ -4,6 +4,7 @@ import time
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -67,9 +68,12 @@ class LLMInvalidResponse(LLMError):
 class LLMClient(ABC):
     @abstractmethod
     async def extract(
-        self, transcript: str, template: ExtractionTemplate
-    ) -> BaseModel:
-        ...
+        self,
+        transcript: str,
+        template: ExtractionTemplate,
+        *,
+        retried: bool = False,
+    ) -> BaseModel: ...
 
 
 def _stub_task() -> TaskExtraction:
@@ -173,9 +177,7 @@ class StubLLMClient(LLMClient):
         self._error = error
         self.calls: list[str] = []
 
-    async def extract(
-        self, transcript: str, template: ExtractionTemplate
-    ) -> BaseModel:
+    async def extract(self, transcript: str, template: ExtractionTemplate) -> BaseModel:
         self.calls.append(transcript)
         if self._error is not None:
             raise self._error
@@ -187,10 +189,7 @@ class StubLLMClient(LLMClient):
 def _build_prompt(transcript: str, template: ExtractionTemplate) -> str:
     now_utc = datetime.now().astimezone().isoformat()
     parts = [
-        (
-            f"Верни JSON строго по схеме `{template.name}`. "
-            "Не добавляй поля вне схемы."
-        ),
+        (f"Верни JSON строго по схеме `{template.name}`. Не добавляй поля вне схемы."),
         (
             'Относительные даты ("завтра", "в пятницу") вычисли от '
             f"{now_utc}. Для полей типа datetime верни ISO8601."
@@ -202,8 +201,7 @@ def _build_prompt(transcript: str, template: ExtractionTemplate) -> str:
     ]
     if template.name == "task":
         parts.append(
-            "Если задача не извлекается — "
-            f'верни title="{NOT_RECOGNIZED_TITLE}".'
+            f'Если задача не извлекается — верни title="{NOT_RECOGNIZED_TITLE}".'
         )
     parts.append(f"Транскрипт: {transcript}")
     return " ".join(parts)
@@ -220,9 +218,7 @@ class GigaChatClient(LLMClient):
     ) -> None:
         self._http = http_client
         self._credentials = (
-            credentials
-            if credentials is not None
-            else settings.gigachat_credentials
+            credentials if credentials is not None else settings.gigachat_credentials
         )
         self._scope = scope if scope is not None else settings.gigachat_scope
         self._oauth_url = oauth_url
@@ -238,7 +234,9 @@ class GigaChatClient(LLMClient):
                 self._oauth_url,
                 headers={
                     "Authorization": f"Basic {self._credentials}",
-                    "RqUID": "00000000-0000-0000-0000-000000000000",
+                    # GigaChat требует уникальный RqUID на каждый
+                    # OAuth-вызов; фиксированный нулевой может быть отклонён.
+                    "RqUID": str(uuid4()),
                     "Content-Type": "application/x-www-form-urlencoded",
                 },
                 data={
@@ -251,9 +249,7 @@ class GigaChatClient(LLMClient):
         if response.status_code in (401, 403):
             raise LLMAuthError("GigaChat OAuth rejected", response.status_code)
         if response.status_code >= 500 or response.status_code == 429:
-            raise LLMUnavailable(
-                "GigaChat OAuth unavailable", response.status_code
-            )
+            raise LLMUnavailable("GigaChat OAuth unavailable", response.status_code)
         if response.status_code >= 400:
             raise LLMError("GigaChat OAuth error", response.status_code)
         data = response.json()
@@ -268,7 +264,11 @@ class GigaChatClient(LLMClient):
         return self._token
 
     async def extract(
-        self, transcript: str, template: ExtractionTemplate
+        self,
+        transcript: str,
+        template: ExtractionTemplate,
+        *,
+        retried: bool = False,
     ) -> BaseModel:
         token = await self._get_token()
         # Схема берётся из Pydantic-модели шаблона (model_json_schema()).
@@ -282,9 +282,7 @@ class GigaChatClient(LLMClient):
             "messages": [
                 {
                     "role": "system",
-                    "content": (
-                        f"Ты извлекаешь данные по шаблону {template.name}."
-                    ),
+                    "content": (f"Ты извлекаешь данные по шаблону {template.name}."),
                 },
                 {
                     "role": "user",
@@ -307,19 +305,28 @@ class GigaChatClient(LLMClient):
             raise LLMUnavailable("GigaChat network error") from exc
 
         if response.status_code in (401, 403):
+            # Токен отклонён: сбрасываем кэш, иначе все следующие
+            # вызовы пойдут с тем же отвергнутым токеном до истечения
+            # срока (~30 мин) и будут падать permanent-ошибкой.
+            self._token = None
+            self._token_expires_at = 0.0
+            if not retried:
+                return await self.extract(transcript, template, retried=True)
             raise LLMAuthError("GigaChat rejected token", response.status_code)
         if response.status_code >= 500 or response.status_code == 429:
-            raise LLMUnavailable(
-                "GigaChat unavailable", response.status_code
-            )
+            raise LLMUnavailable("GigaChat unavailable", response.status_code)
         if response.status_code >= 400:
             raise LLMError("GigaChat error", response.status_code)
 
         try:
             data = response.json()
             content = data["choices"][0]["message"]["content"]
+            if content is None:
+                # GigaChat иногда возвращает content: null; json.loads(None)
+                # бросил бы TypeError, который не ловится ниже.
+                raise ValueError("empty content")
             if isinstance(content, str):
                 content = json.loads(content)
             return template.model_class.model_validate(content)
-        except (KeyError, IndexError, ValueError, ValidationError) as exc:
+        except (KeyError, IndexError, TypeError, ValueError, ValidationError) as exc:
             raise LLMInvalidResponse("GigaChat returned invalid JSON") from exc

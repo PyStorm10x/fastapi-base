@@ -36,16 +36,12 @@ class FakeVisionProvider:
 
 
 class FailingDocument(DocumentProvider):
-    async def extract_text(
-        self, file_bytes: bytes, filename: str, mime: str
-    ) -> str:
+    async def extract_text(self, file_bytes: bytes, filename: str, mime: str) -> str:
         raise DocumentUnavailable("failed")
 
 
 class WorkingDocument(DocumentProvider):
-    async def extract_text(
-        self, file_bytes: bytes, filename: str, mime: str
-    ) -> str:
+    async def extract_text(self, file_bytes: bytes, filename: str, mime: str) -> str:
         return "secondary text"
 
 
@@ -68,9 +64,7 @@ def test_document_unavailable_not_retryable():
 
 def test_txt_provider_utf8():
     provider = TxtProvider()
-    text = asyncio.run(
-        provider.extract_text("Привет мир".encode(), "test.txt", "")
-    )
+    text = asyncio.run(provider.extract_text("Привет мир".encode(), "test.txt", ""))
     assert text == "Привет мир"
 
 
@@ -83,9 +77,7 @@ def test_txt_provider_empty():
 def test_txt_provider_broken_encoding():
     provider = TxtProvider()
     # Битая кодировка → decode с errors="replace"
-    text = asyncio.run(
-        provider.extract_text(b"\xff\xfe", "test.txt", "")
-    )
+    text = asyncio.run(provider.extract_text(b"\xff\xfe", "test.txt", ""))
     assert isinstance(text, str)
 
 
@@ -101,9 +93,7 @@ def test_pdf_text_provider_mock():
 
     with patch("pypdf.PdfReader", return_value=mock_reader):
         provider = PdfTextProvider()
-        text = asyncio.run(
-            provider.extract_text(b"fake-pdf", "test.pdf", "")
-        )
+        text = asyncio.run(provider.extract_text(b"fake-pdf", "test.pdf", ""))
         assert "Страница 1" in text
         assert "Страница 2" in text
 
@@ -131,9 +121,7 @@ def test_pdf_ocr_provider_mock():
 
     with patch("fitz.open", return_value=mock_doc):
         provider = PdfOcrProvider(vision)
-        text = asyncio.run(
-            provider.extract_text(b"fake-pdf", "test.pdf", "")
-        )
+        text = asyncio.run(provider.extract_text(b"fake-pdf", "test.pdf", ""))
         assert text == "OCR результат"
         assert vision.calls == 1
 
@@ -168,9 +156,7 @@ def test_docx_provider_mock():
 
     with patch("docx.Document", return_value=mock_doc):
         provider = DocxProvider()
-        text = asyncio.run(
-            provider.extract_text(b"fake-docx", "test.docx", "")
-        )
+        text = asyncio.run(provider.extract_text(b"fake-docx", "test.docx", ""))
         assert "Абзац 1" in text
 
 
@@ -193,9 +179,7 @@ def test_docx_provider_with_table():
 
     with patch("docx.Document", return_value=mock_doc):
         provider = DocxProvider()
-        text = asyncio.run(
-            provider.extract_text(b"fake-docx", "test.docx", "")
-        )
+        text = asyncio.run(provider.extract_text(b"fake-docx", "test.docx", ""))
         assert "Ячейка 1 | Ячейка 2" in text
 
 
@@ -219,9 +203,7 @@ def test_xlsx_provider_with_data():
     wb.close()
 
     provider = XlsxProvider()
-    text = asyncio.run(
-        provider.extract_text(buf.getvalue(), "test.xlsx", "")
-    )
+    text = asyncio.run(provider.extract_text(buf.getvalue(), "test.xlsx", ""))
     assert "### Sheet: Расходы" in text
     assert "### Sheet: Доходы" in text
     assert "Товар | Сумма" in text
@@ -248,9 +230,7 @@ def test_xlsx_provider_broken():
     """Битый XLSX → DocumentUnavailable."""
     provider = XlsxProvider()
     with pytest.raises(DocumentUnavailable):
-        asyncio.run(
-            provider.extract_text(b"not-xlsx", "broken.xlsx", "")
-        )
+        asyncio.run(provider.extract_text(b"not-xlsx", "broken.xlsx", ""))
 
 
 def test_xlsx_provider_limits():
@@ -273,9 +253,7 @@ def test_xlsx_provider_limits():
     wb.close()
 
     provider = XlsxProvider()
-    text = asyncio.run(
-        provider.extract_text(buf.getvalue(), "limits.xlsx", "")
-    )
+    text = asyncio.run(provider.extract_text(buf.getvalue(), "limits.xlsx", ""))
     # Проверяем, что обрезка произошла
     assert "truncated" in text.lower() or "omitted" in text.lower()
 
@@ -292,9 +270,7 @@ def test_fallback_document_provider_pdf_with_text():
 
     with patch("pypdf.PdfReader", return_value=mock_reader):
         provider = FallbackDocumentProvider(vision)
-        text = asyncio.run(
-            provider.extract_text(b"fake-pdf", "test.pdf", "")
-        )
+        text = asyncio.run(provider.extract_text(b"fake-pdf", "test.pdf", ""))
         assert len(text) >= 50
         assert vision.calls == 0  # OCR не вызван
 
@@ -323,9 +299,7 @@ def test_fallback_document_provider_pdf_with_ocr():
         patch("fitz.open", return_value=mock_doc),
     ):
         provider = FallbackDocumentProvider(vision)
-        text = asyncio.run(
-            provider.extract_text(b"fake-pdf", "test.pdf", "")
-        )
+        text = asyncio.run(provider.extract_text(b"fake-pdf", "test.pdf", ""))
         assert text == "OCR текст"
         assert vision.calls == 1
 
@@ -356,18 +330,14 @@ def test_fallback_document_provider_mime_pdf():
 
     with patch("pypdf.PdfReader", return_value=mock_reader):
         provider = FallbackDocumentProvider(FakeVisionProvider())
-        text = asyncio.run(
-            provider.extract_text(b"x", "", "application/pdf")
-        )
+        text = asyncio.run(provider.extract_text(b"x", "", "application/pdf"))
         assert len(text) >= 50
 
 
 def test_fallback_document_provider_mime_txt():
     """filename пуст, mime=text/plain → txt-ветка."""
     provider = FallbackDocumentProvider(FakeVisionProvider())
-    text = asyncio.run(
-        provider.extract_text(b"Hello", "", "text/plain")
-    )
+    text = asyncio.run(provider.extract_text(b"Hello", "", "text/plain"))
     assert text == "Hello"
 
 

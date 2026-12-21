@@ -14,7 +14,7 @@
 ## Решение
 
 - **Прод и CI (job `test-postgres`)** — PostgreSQL 16 (`postgres:16-alpine` в
-  `docker-compose.yml` и `.github/workflows/ci.yml`), DSN
+  `deploy/docker-compose.yml` и `.github/workflows/ci.yml`), DSN
   `postgresql+asyncpg://...` (`DB_URL`).
 - **Локальные тесты по умолчанию** — SQLite in-memory через
   `sqlite+aiosqlite://` с `StaticPool` (`tests/conftest.py:62–66`): схема
@@ -26,7 +26,7 @@
 - **CI** (`.github/workflows/ci.yml`): job `test-sqlite` (ruff + pytest) и
   job `test-postgres` (сервисы postgres и redis, `TEST_DB_URL`,
   `REDIS_URL`).
-- В `docker-compose.yml` `api` и `arq-worker` получают `DB_URL` с хостом
+- В `deploy/docker-compose.yml` `api` и `arq-worker` получают `DB_URL` с хостом
   `postgres`; `depends_on: condition: service_healthy` ждёт `pg_isready`.
 
 ## Последствия
@@ -74,6 +74,6 @@
 
 ## Ссылки и связанные документы
 
-- Код: [`database.py`](../../database.py), [`tests/conftest.py`](../../tests/conftest.py), [`docker-compose.yml`](../../docker-compose.yml), [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml), [`migrations/versions/f6b2c5d4e9a3_add_chat_id_and_voice_message_id.py`](../../migrations/versions/f6b2c5d4e9a3_add_chat_id_and_voice_message_id.py)
+- Код: [`database.py`](../../database.py), [`tests/conftest.py`](../../tests/conftest.py), [`deploy/docker-compose.yml`](../../deploy/docker-compose.yml), [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml), [`migrations/versions/f6b2c5d4e9a3_add_chat_id_and_voice_message_id.py`](../../migrations/versions/f6b2c5d4e9a3_add_chat_id_and_voice_message_id.py)
 - Документация: SQLAlchemy — [SQLite dialect / StaticPool](https://docs.sqlalchemy.org/en/20/dialects/sqlite.html), [asyncpg dialect](https://docs.sqlalchemy.org/en/20/dialects/postgresql.html#module-sqlalchemy.dialects.postgresql.asyncpg)
 - Связанные ADR: [ADR-0002](0002-sqlalchemy-2-async.md), [ADR-0008](0008-idempotency-voice-message-id.md)

@@ -28,9 +28,7 @@ async def list_tasks(
     return list(result.scalars().all()), int(total or 0)
 
 
-async def get_by_id(
-    session: AsyncSession, user_id: int, task_id: int
-) -> Task | None:
+async def get_by_id(session: AsyncSession, user_id: int, task_id: int) -> Task | None:
     result = await session.execute(
         select(Task).where(Task.id == task_id, Task.user_id == user_id)
     )
@@ -38,11 +36,17 @@ async def get_by_id(
 
 
 async def get_by_voice_message_id(
-    session: AsyncSession, voice_message_id: int
+    session: AsyncSession, voice_message_id: int, user_id: int | None = None
 ) -> Task | None:
-    result = await session.execute(
-        select(Task).where(Task.voice_message_id == voice_message_id)
-    )
+    """Задача по voice_message_id.
+
+    user_id необязателен (воркер знает его заранее), но если передан —
+    добавляется к условию как защита от утечки между пользователями.
+    """
+    conditions = [Task.voice_message_id == voice_message_id]
+    if user_id is not None:
+        conditions.append(Task.user_id == user_id)
+    result = await session.execute(select(Task).where(*conditions))
     return result.scalar_one_or_none()
 
 

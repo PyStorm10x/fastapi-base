@@ -32,8 +32,14 @@ request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 )
 
 _EXTRA_FIELDS = (
-    "user_id", "voice_message_id", "task_id", "stage", "duration_ms", "request_id",
+    "user_id",
+    "voice_message_id",
+    "task_id",
+    "stage",
+    "duration_ms",
+    "request_id",
 )
+
 
 class JsonFormatter(logging.Formatter):
     def format(self, record):
@@ -107,7 +113,9 @@ ARQ сериализует аргументы в Redis; воркер получ�
 `worker.py:56–66`:
 
 ```python
-async def process_voice(ctx, voice_message_id: int, request_id: str | None = None) -> None:
+async def process_voice(
+    ctx, voice_message_id: int, request_id: str | None = None
+) -> None:
     token = request_id_var.set(request_id) if request_id else None
     try:
         await _process_voice(ctx, voice_message_id)
@@ -172,7 +180,7 @@ sequenceDiagram
     `process_voice`).
 - **Ловушка 2:** искать `request_id` в тексте сообщения.
   - Почему: он не в строке `event`, а в отдельном JSON-поле.
-  - Как избежать: `docker compose logs api | grep '"request_id":"<uuid>"'`
+  - Как избежать: `docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api | grep '"request_id":"<uuid>"'`
     (или `jq 'select(.request_id=="...")'`).
 - **Ловушка 3:** ждать `request_id` в логах uvicorn access.
   - Почему: `uvicorn.access` остаётся со своим форматом.
@@ -195,12 +203,12 @@ sequenceDiagram
 
 - `pytest tests/test_worker_events.py -k json_formatter -v` — форматтер
   добавляет `request_id` из `ContextVar`.
-- `docker compose logs api | grep 'stage=enqueued'` — найти `request_id` по
+- `docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api | grep 'stage=enqueued'` — найти `request_id` по
   `voice_message_id`.
-- `docker compose logs arq-worker | grep '"request_id":"<uuid>"'` — вся
+- `docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs arq-worker | grep '"request_id":"<uuid>"'` — вся
   цепочка стадий воркера по одному запросу.
-- `docker compose logs api | grep '"level":"ERROR"'` — все ошибки API.
-- `docker compose logs api | jq 'select(.request_id=="<uuid>")'` — если
+- `docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api | grep '"level":"ERROR"'` — все ошибки API.
+- `docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api | jq 'select(.request_id=="<uuid>")'` — если
   установлен `jq`.
 
 ## Как расширить

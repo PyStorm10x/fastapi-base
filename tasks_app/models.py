@@ -85,7 +85,5 @@ class Task(Base):
     __table_args__ = (
         Index("ix_tasks_user_status", "user_id", "status"),
         Index("ix_tasks_user_due", "user_id", "due_at"),
-        Index(
-            "ix_tasks_user_id_template_type", "user_id", "template_type"
-        ),
+        Index("ix_tasks_user_id_template_type", "user_id", "template_type"),
     )

@@ -17,7 +17,7 @@
 
 ## Решение
 
-Все три функции выполняет один экземпляр Redis (`docker-compose.yml:21–31`,
+Все три функции выполняет один экземпляр Redis (`deploy/docker-compose.yml`,
 `redis:7-alpine`, `--appendonly yes`):
 
 - **Очередь ARQ** — `RedisSettings.from_dsn(settings.redis_url)` в
@@ -88,6 +88,6 @@
 
 ## Ссылки и связанные документы
 
-- Код: [`redis_db.py`](../../redis_db.py), [`services/voice_status.py`](../../services/voice_status.py), [`max_integration/events.py`](../../max_integration/events.py), [`tasks_app/websocket.py`](../../tasks_app/websocket.py), [`main.py`](../../main.py), [`worker.py`](../../worker.py), [`docker-compose.yml`](../../docker-compose.yml)
+- Код: [`redis_db.py`](../../redis_db.py), [`services/voice_status.py`](../../services/voice_status.py), [`max_integration/events.py`](../../max_integration/events.py), [`tasks_app/websocket.py`](../../tasks_app/websocket.py), [`main.py`](../../main.py), [`worker.py`](../../worker.py), [`deploy/docker-compose.yml`](../../deploy/docker-compose.yml)
 - Документация: Redis — [Pub/Sub](https://redis.io/docs/latest/develop/interact/pubsub/), [EXPIRE](https://redis.io/docs/latest/commands/expire/)
 - Связанные ADR: [ADR-0003](0003-arq-vs-celery.md), [ADR-0009](0009-websocket-auth-query-param.md), [ADR-0013](0013-503-on-arq-pool-none.md)

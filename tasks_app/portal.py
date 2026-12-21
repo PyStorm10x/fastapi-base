@@ -40,13 +40,9 @@ async def tasks_items(
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> HTMLResponse:
     items, total = await repository.list_tasks(session, current_user.id)
-    titles = {
-        entry["name"]: entry["title_ru"] for entry in list_templates()
-    }
+    titles = {entry["name"]: entry["title_ru"] for entry in list_templates()}
     for item in items:
-        item.template_title = titles.get(
-            item.template_type, item.template_type
-        )
+        item.template_title = titles.get(item.template_type, item.template_type)
     return templates.TemplateResponse(
         request,
         "tasks_items.html",

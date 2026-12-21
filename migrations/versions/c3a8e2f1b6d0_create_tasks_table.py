@@ -5,6 +5,7 @@ Revises: b7f3a1c2d4e5
 Create Date: 2026-12-17 23:45:00.000000
 
 """
+
 from typing import Sequence, Union
 
 from alembic import op
@@ -58,9 +59,7 @@ def upgrade() -> None:
     op.create_index(
         "ix_tasks_user_status", "tasks", ["user_id", "status"], unique=False
     )
-    op.create_index(
-        "ix_tasks_user_due", "tasks", ["user_id", "due_at"], unique=False
-    )
+    op.create_index("ix_tasks_user_due", "tasks", ["user_id", "due_at"], unique=False)
 
 
 def downgrade() -> None:

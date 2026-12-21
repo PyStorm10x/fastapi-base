@@ -5,6 +5,7 @@ Revises: e5a1b4c3d8f2
 Create Date: 2026-12-18 00:40:00.000000
 
 """
+
 from typing import Sequence, Union
 
 from alembic import op
@@ -43,11 +44,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Downgrade schema."""
     with op.batch_alter_table("tasks") as batch_op:
-        batch_op.drop_constraint(
-            "uq_tasks_voice_message_id", type_="unique"
-        )
-        batch_op.drop_constraint(
-            "fk_tasks_voice_message_id", type_="foreignkey"
-        )
+        batch_op.drop_constraint("uq_tasks_voice_message_id", type_="unique")
+        batch_op.drop_constraint("fk_tasks_voice_message_id", type_="foreignkey")
         batch_op.drop_column("voice_message_id")
     op.drop_column("voice_messages", "chat_id")

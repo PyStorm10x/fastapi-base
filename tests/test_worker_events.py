@@ -119,7 +119,7 @@ async def worker_env(db_engine):
 
 
 class FakeMaxClient:
-    async def get_file(self, bot_token, file_id):
+    async def get_file(self, bot_token, file_id, max_bytes=None):
         return b"audio"
 
     async def send_message(self, bot_token, chat_id, text):
@@ -149,9 +149,7 @@ async def test_worker_publishes_to_redis_and_subscriber_calls_publish_local(
     pubsub = FakePubSub([{"type": "message", "data": payload}])
     sub_redis = FakeSubscriberRedis(pubsub)
     task = asyncio.create_task(
-        subscriber_loop(
-            sub_redis, main._ws_event_handler, backoff_base=0.01
-        )
+        subscriber_loop(sub_redis, main._ws_event_handler, backoff_base=0.01)
     )
     try:
         for _ in range(200):
@@ -179,13 +177,9 @@ async def test_subscriber_survives_redis_error():
     payload = json.dumps(
         {"user_id": 5, "event": "voice_status", "data": {"status": "done"}}
     )
-    pubsub = FakePubSub(
-        [{"type": "message", "data": payload}], fail_first=True
-    )
+    pubsub = FakePubSub([{"type": "message", "data": payload}], fail_first=True)
     task = asyncio.create_task(
-        subscriber_loop(
-            FakeSubscriberRedis(pubsub), handler, backoff_base=0.01
-        )
+        subscriber_loop(FakeSubscriberRedis(pubsub), handler, backoff_base=0.01)
     )
     try:
         await asyncio.wait_for(received.wait(), timeout=2.0)
@@ -219,12 +213,8 @@ async def _setup_webhook_user(client, db_engine):
     return factory, pool, _headers, _voice_update
 
 
-async def test_webhook_duplicate_with_existing_task_does_not_enqueue(
-    client, db_engine
-):
-    factory, pool, headers, update = await _setup_webhook_user(
-        client, db_engine
-    )
+async def test_webhook_duplicate_with_existing_task_does_not_enqueue(client, db_engine):
+    factory, pool, headers, update = await _setup_webhook_user(client, db_engine)
     try:
         first = await client.post(
             "/webhooks/max/1", json=update(), headers=headers("hook-secret")
@@ -254,12 +244,8 @@ async def test_webhook_duplicate_with_existing_task_does_not_enqueue(
         main.app.state.arq_pool = None
 
 
-async def test_webhook_redis_unavailable_falls_back_to_db(
-    client, db_engine
-):
-    _factory, pool, headers, update = await _setup_webhook_user(
-        client, db_engine
-    )
+async def test_webhook_redis_unavailable_falls_back_to_db(client, db_engine):
+    _factory, pool, headers, update = await _setup_webhook_user(client, db_engine)
     main.app.state.redis = BrokenRedis()
     try:
         response = await client.post(

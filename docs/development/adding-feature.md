@@ -111,9 +111,7 @@ async def test_complete_task_marks_done(client):
     created = await _create_task(client, headers, "Завершаемая")
     task_id = created.json()["id"]
 
-    response = await client.patch(
-        f"/tasks/{task_id}/complete", headers=headers
-    )
+    response = await client.patch(f"/tasks/{task_id}/complete", headers=headers)
     assert response.status_code == 200
     assert response.json()["status"] == "done"
 
@@ -131,9 +129,7 @@ async def test_user_a_cannot_complete_user_b_task(client):
     created = await _create_task(client, headers_b, "Чужая")
     task_id = created.json()["id"]
 
-    response = await client.patch(
-        f"/tasks/{task_id}/complete", headers=headers_a
-    )
+    response = await client.patch(f"/tasks/{task_id}/complete", headers=headers_a)
     assert response.status_code == 404
 ```
 

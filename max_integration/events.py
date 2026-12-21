@@ -83,13 +83,9 @@ async def subscriber_loop(
                     logger.warning("invalid ws event payload")
                     continue
                 try:
-                    await handler(
-                        payload["user_id"], payload["event"], payload["data"]
-                    )
+                    await handler(payload["user_id"], payload["event"], payload["data"])
                 except Exception as exc:  # noqa: BLE001
-                    logger.error(
-                        "ws event handler failed: %s", type(exc).__name__
-                    )
+                    logger.error("ws event handler failed: %s", type(exc).__name__)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001

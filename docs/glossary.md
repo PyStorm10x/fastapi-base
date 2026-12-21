@@ -33,7 +33,7 @@
 | Термин | Определение |
 |---|---|
 | **ARQ** | Асинхронная очередь задач на Redis. В проекте — `worker.py::WorkerSettings` и функция `process_voice`. См. [ADR-0003](adr/0003-arq-vs-celery.md), [guides/how-arq-works.md](guides/how-arq-works.md). |
-| **Worker** | Процесс, который забирает задачи из очереди ARQ и выполняет их. Запускается командой `arq worker.WorkerSettings`; в `docker-compose.yml` — сервис `arq-worker`. |
+| **Worker** | Процесс, который забирает задачи из очереди ARQ и выполняет их. Запускается командой `arq worker.WorkerSettings`; в `deploy/docker-compose.yml` — сервис `arq-worker`. |
 | **Redis Pub/Sub** | Механизм «опубликовал — все подписчики получили» без хранения истории. Воркер публикует события в канал `ws:events`, а FastAPI читает их через `subscriber_loop`. См. [ADR-0004](adr/0004-redis-single-instance.md), [guides/how-websocket-works.md](guides/how-websocket-works.md). |
 | **WebSocket** | Двустороннее постоянное соединение поверх HTTP. Портал подключается к `/ws/tasks?token=<jwt>` и получает события `task_created`, `task_updated`. См. [api/websocket.md](api/websocket.md). |
 | **ConnectionManager** | Класс в `tasks_app/websocket.py` с `dict[int, set[WebSocket]]`: хранит сокеты по `user_id` и рассылает им события через `publish_local`. См. [guides/how-websocket-works.md](guides/how-websocket-works.md). |
@@ -64,7 +64,7 @@
 | **JSON-schema response_format** | Параметр запроса к GigaChat `response_format={"type": "json_schema", ...}`, заставляющий модель вернуть JSON по заданной схеме. Плюс `temperature=0` для стабильности. См. [ADR-0014](adr/0014-gigachat-json-schema.md). |
 | **MaxClient** | HTTP-клиент MAX Bot API (`max_integration/client.py`): `get_me`, `set_webhook`, `delete_webhook`, `send_message`, `get_file`. В тестах подменяется `FakeMaxClient`. |
 | **HTMX и Jinja2** | Jinja2 рендерит HTML-шаблоны портала (`templates/`), HTMX подгружает фрагменты (например, `/portal/tasks/items`) без SPA-фреймворка. См. [ADR-0011](adr/0011-jinja2-htmx-no-spa.md). |
-| **Traefik и acme.json** | Traefik — reverse-proxy из `docker-compose.yml`, получающий TLS-сертификаты Let's Encrypt. Сертификаты хранятся в файле `acme.json`, которому на Linux нужны права `600`. См. [operations/deployment.md](operations/deployment.md). |
+| **Traefik и acme.json** | Traefik — существующий reverse-proxy на сервере, получающий TLS-сертификаты Let's Encrypt; наш `api` подключается к его сети `web` и размечен метками в `deploy/docker-compose.yml`. Сертификаты хранятся в файле `acme.json`, которому на Linux нужны права `600`. См. [operations/deployment.md](operations/deployment.md). |
 
 ## Шаблоны извлечения (extraction templates)
 
@@ -92,7 +92,7 @@
 | **original_filename** | Поле `voice_messages.original_filename` (`String(255)`, nullable) — имя файла документа из MAX (`payload.filename`/`name`/`title`), используется для маршрутизации по расширению и проверки `.xls`. |
 | **VisionProvider** | Абстрактный базовый класс OCR-провайдера в `services/vision.py`: `async def extract_text(image_bytes, mime) -> str`. См. [ADR-0017](adr/0017-multi-media-input.md). |
 | **GigaChatVisionProvider** | Multimodal-провайдер GigaChat: отправляет изображение как `image_url` с data-URL и возвращает свободный текст (OCR); структуру далее извлекает `llm.extract`. |
-| **TesseractProvider** | Локальный OCR-провайдер через `pytesseract` (`lang="rus+eng"`, fallback `eng`); системная зависимость `tesseract-ocr` установлена в `Dockerfile`. |
+| **TesseractProvider** | Локальный OCR-провайдер через `pytesseract` (`lang="rus+eng"`, fallback `eng`); системная зависимость `tesseract-ocr` установлена в `deploy/Dockerfile`. |
 | **StubVisionProvider** | Детерминированный vision-провайдер для тестов (`services.vision.StubProvider`, возвращает `STUB_IMAGE_TEXT`). |
 | **FallbackVisionProvider** | Провайдер-обёртка `services.vision.FallbackProvider`: пробует primary, при ошибке — secondary; если упали оба — `VisionUnavailable`. |
 | **VisionUnavailable** | Исключение «все vision-провайдеры недоступны»; не retryable. В воркере → статус `failed` + `MSG_RETRY`. |

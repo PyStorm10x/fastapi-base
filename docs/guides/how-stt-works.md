@@ -102,16 +102,16 @@ except STTUnavailable as exc:
   - Как избежать: проверить `SALUTE_API_KEY`; для локальной проверки
     использовать `STT_PROVIDER=stub`.
 - **Ловушка 2:** ждать, что GigaAM доступен в Docker «из коробки».
-  - Почему: в `docker-compose.yml` нет сервиса GigaAM; `GigaAMProvider`
+  - Почему: в `deploy/docker-compose.yml` нет сервиса GigaAM; `GigaAMProvider`
     ходит на `GIGAAM_URL` (по умолчанию `http://localhost:8001` — из
     контейнера это сам контейнер).
   - Как избежать: задать `GIGAAM_URL` на внешний/локальный адрес GigaAM
     или использовать `stub`.
 - **Ловушка 3:** искать провайдера в `voice_messages.stt_provider`.
-  - Почему: колонка есть в модели (`max_integration/models.py:22`), но
+  - Почему: колонка есть в модели (`max_integration/models.py`), но
     воркер её не заполняет.
-  - Как избежать: > TODO: уточнить у автора, планируется ли заполнение
-    (полезно для диагностики).
+  - Как избежать: не полагаться на это поле; для диагностики используйте
+    `stage=stt_start`/`stage=stt_done` в логах воркера.
 - **Ловушка 4:** полагаться на формат ответа SaluteSpeech.
   - Почему: код принимает `data["text"]` или склеивает `data["result"]` —
     формат зависит от версии API.
@@ -125,7 +125,7 @@ except STTUnavailable as exc:
   `STTUnavailable` задача не создаётся, пользователю уходит `MSG_RETRY`.
 - `pytest tests/test_stt_llm.py -k retry_classification` — `STTUnavailable`
   не retryable.
-- `docker compose logs arq-worker | grep -E 'stage=stt_(start|done|failed)'`.
+- `docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs arq-worker | grep -E 'stage=stt_(start|done|failed)'`.
 - `redis-cli get 'voice:<mid>'` — при ошибке будет `{"status": "failed", ...}`.
 
 ## Как расширить
@@ -138,7 +138,7 @@ except STTUnavailable as exc:
   в `get_stt_provider` (сейчас цепочка из двух).
 - **Запись использованного провайдера**: сохранять в
   `voice_messages.stt_provider` в воркере (после успешного `transcribe`).
-- **Новый MIME**: сейчас захардкожен `"audio/ogg"` (`worker.py:136`);
+- **Новый MIME**: сейчас захардкожен `"audio/ogg"` (`worker.py`);
   можно брать из вложения MAX, если он передаёт тип.
 
 ## Связанные документы

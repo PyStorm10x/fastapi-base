@@ -3,18 +3,18 @@
 ## TL;DR
 
 Скопировать `.env.example` → `.env`, сгенерировать валидный `FERNET_KEY` и
-`JWT_SECRET`, поднять Redis (или весь стек через `docker compose up -d --build`),
-накатить миграции `alembic upgrade head`, запустить `uvicorn main:app --reload`
-и во втором терминале — воркер `arq worker.WorkerSettings`. Проверка:
+`JWT_SECRET`, поднять PostgreSQL и Redis, накатить миграции
+`alembic upgrade head`, запустить `uvicorn main:app --reload` и во втором
+терминале — воркер `arq worker.WorkerSettings`. Проверка:
 `curl http://localhost:8000/health` → `{"status":"ok"}`. Быстрый старт в
 витрине — [README.md](../../README.md#быстрый-старт).
 
 ## Требования
 
-- Python 3.12 (в CI и `Dockerfile` используется `python:3.12-slim`).
+- Python 3.12 (в CI и `deploy/Dockerfile` используется `python:3.12-slim`).
 - Redis 7 (для очереди ARQ, Pub/Sub и статусов).
 - PostgreSQL 16 — для прод-режима; для локальной разработки можно SQLite.
-- Docker + Docker Compose — опционально (вариант «всё в контейнерах»).
+- Docker + Docker Compose — опционально (production-стек в `deploy/`).
 
 ## Вариант 1: локально без Docker
 
@@ -81,9 +81,8 @@ alembic upgrade head
 ```
 
 `migrations/env.py` берёт `DB_URL` из `config.py` (`settings.db_url`), поэтому
-миграции применяются к той же БД, что и приложение. Цепочка — 6 миграций
-(`users`, `tasks`, `max_bots`, `voice_messages`, `+chat_id`,
-`+voice_message_id`).
+миграции применяются к той же БД, что и приложение. Файлы миграций —
+в `migrations/versions/`.
 
 ### Шаг 5. API
 
@@ -102,7 +101,7 @@ arq worker.WorkerSettings
 ```
 
 Без воркера webhook будет ставить задачи в очередь, но они не будут
-обрабатываться. `WorkerSettings` — в `worker.py:273–277`.
+обрабатываться. `WorkerSettings` — в `worker.py`.
 
 ### Шаг 7. Проверка
 
@@ -134,26 +133,35 @@ TEST_DB_URL=postgresql+asyncpg://app:app@localhost:5432/app_test pytest tests -v
 
 Подробнее — [testing.md](testing.md).
 
-## Вариант 2: всё в Docker Compose
+## Вариант 2: production-стек
+
+Production-конфигурация лежит в `deploy/` и рассчитана на сервер с уже
+работающим Traefik:
 
 ```bash
-cp .env.example .env
-# заполнить DOMAIN, ACME_EMAIL, JWT_SECRET, FERNET_KEY, GIGACHAT_CREDENTIALS,
-# MAX_WEBHOOK_BASE_URL=https://<DOMAIN>
-touch acme.json && chmod 600 acme.json   # Linux/Mac; на Windows см. ниже
-docker compose up -d --build
+cp .env.example deploy/.env
+# заполнить DOMAIN, TRAEFIK_*, POSTGRES_*, JWT_SECRET, FERNET_KEY,
+# GIGACHAT_CREDENTIALS, MAX_WEBHOOK_BASE_URL=https://<DOMAIN>
+chmod 600 deploy/.env
+bash deploy/deploy.sh
 ```
 
-Сервисы в `docker-compose.yml`: `postgres` (16-alpine), `redis`
-(7-alpine, `--appendonly yes`), `api`, `arq-worker`, `traefik` (v3.5,
-Let's Encrypt). `api` и `arq-worker` ждут `service_healthy` у postgres/redis;
-`api` при старте выполняет `alembic upgrade head` через `entrypoint.sh`.
+`deploy/deploy.sh` проверяет сеть Traefik, собирает образ по
+`deploy/Dockerfile` и ждёт `https://<DOMAIN>/health`. Сервисы:
+`postgres`, `redis`, `api`, `arq-worker`; `api` при старте выполняет
+`alembic upgrade head` через `entrypoint.sh`. Подробно —
+[../operations/deployment.md](../operations/deployment.md) и
+[../VPS_CHECKLIST.md](../VPS_CHECKLIST.md).
 
-> На Windows Docker Desktop Traefik может получать `400` от `docker.sock` и не
-> видеть метки контейнеров, а `acme.json` в bind-mount получает права `777` —
-> Traefik такой файл отклоняет. Полноценный деплой рассчитан на Linux VPS —
-> см. [../operations/deployment.md](../operations/deployment.md) и
-> [../VPS_CHECKLIST.md](../VPS_CHECKLIST.md).
+Для локального запуска зависимостей в Docker можно поднять только
+PostgreSQL и Redis:
+
+```bash
+docker run -d --name postgres-dev -p 5432:5432 \
+  -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -e POSTGRES_DB=app \
+  postgres:16-alpine
+docker run -d --name redis-dev -p 6379:6379 redis:7-alpine
+```
 
 ## Если что-то пошло не так
 

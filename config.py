@@ -2,6 +2,10 @@ from cryptography.fernet import Fernet
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Значение по умолчанию вынесено в константу, чтобы валидатор мог
+# его отклонить (см. validate_jwt_secret).
+_DEFAULT_JWT_SECRET = "change-me-in-production"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -13,7 +17,7 @@ class Settings(BaseSettings):
     redis_url: str = "redis://redis:6379/0"
 
     # JWT
-    jwt_secret: str = "change-me-in-production"
+    jwt_secret: str = _DEFAULT_JWT_SECRET
     jwt_expire_minutes: int = 60
 
     # Fernet
@@ -51,6 +55,20 @@ class Settings(BaseSettings):
                 'python -c "from cryptography.fernet import Fernet; '
                 'print(Fernet.generate_key().decode())"'
             ) from exc
+        return value
+
+    @field_validator("jwt_secret")
+    @classmethod
+    def validate_jwt_secret(cls, value: str) -> str:
+        # Дефолтный секрет публично известен: с ним любой может подписать
+        # валидный JWT для произвольного sub и получить доступ к чужим
+        # задачам и настройкам. Fail fast вместо тихой деградации.
+        if value == _DEFAULT_JWT_SECRET or len(value) < 32:
+            raise ValueError(
+                "JWT_SECRET must be set to a non-default value of at least "
+                "32 characters. Generate one with: "
+                'python -c "import secrets; print(secrets.token_urlsafe(48))"'
+            )
         return value
 
 

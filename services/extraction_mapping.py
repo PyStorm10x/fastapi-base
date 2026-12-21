@@ -15,18 +15,13 @@ from services.extraction_templates import (
 def _summary_field_report(extraction: FieldReportExtraction) -> str:
     totals: dict[str, float] = {}
     for expense in extraction.expenses:
-        totals[expense.currency] = (
-            totals.get(expense.currency, 0.0) + expense.amount
-        )
+        totals[expense.currency] = totals.get(expense.currency, 0.0) + expense.amount
     parts: list[str] = []
     if extraction.expenses:
         amounts = ", ".join(
-            f"{total:g} {currency}"
-            for currency, total in totals.items()
+            f"{total:g} {currency}" for currency, total in totals.items()
         )
-        parts.append(
-            f"Расходы: {len(extraction.expenses)} на {amounts}"
-        )
+        parts.append(f"Расходы: {len(extraction.expenses)} на {amounts}")
     else:
         parts.append("Расходы: 0")
     parts.append(f"Инциденты: {len(extraction.incidents)}")
@@ -117,12 +112,8 @@ def _map_finance(extraction: FinanceExtraction) -> dict[str, Any]:
         title = _finance_title_single(items[0])
         description = _finance_item_summary(items[0])
     else:
-        title = (
-            f"Финансы: {len(items)} {_pluralize_operations(len(items))}"
-        )
-        description = "; ".join(
-            _finance_item_summary(item) for item in items
-        )
+        title = f"Финансы: {len(items)} {_pluralize_operations(len(items))}"
+        description = "; ".join(_finance_item_summary(item) for item in items)
     return {
         "title": title,
         "description": description,
@@ -140,14 +131,11 @@ _MAPPERS: dict[str, Any] = {
 }
 
 
-def map_to_task_fields(
-    extraction: BaseModel, template_name: str
-) -> dict[str, Any]:
+def map_to_task_fields(extraction: BaseModel, template_name: str) -> dict[str, Any]:
     mapper = _MAPPERS.get(template_name)
     if mapper is None:
         available = ", ".join(sorted(_MAPPERS))
         raise ValueError(
-            f"Unknown extraction template: {template_name!r}. "
-            f"Available: {available}"
+            f"Unknown extraction template: {template_name!r}. Available: {available}"
         )
     return mapper(extraction)

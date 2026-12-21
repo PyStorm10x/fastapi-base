@@ -85,13 +85,8 @@ async def read_template_settings(
     current_user: CurrentUserDep,
     session: SessionDep,
 ) -> TemplateRead:
-    current = await services.get_extraction_template(
-        session, current_user.id
-    )
-    available = [
-        TemplateInfo(**item)
-        for item in services.list_available_templates()
-    ]
+    current = await services.get_extraction_template(session, current_user.id)
+    available = [TemplateInfo(**item) for item in services.list_available_templates()]
     return TemplateRead(current=current, available=available)
 
 

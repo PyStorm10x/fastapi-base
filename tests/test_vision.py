@@ -152,9 +152,7 @@ class FakeGigaChatVision(GigaChatVisionProvider):
 
 def test_gigachat_vision_success():
     """GigaChatVisionProvider с моком возвращает текст."""
-    response_data = {
-        "choices": [{"message": {"content": "Извлечённый текст"}}]
-    }
+    response_data = {"choices": [{"message": {"content": "Извлечённый текст"}}]}
 
     async def run():
         provider = FakeGigaChatVision([response_data])
@@ -204,14 +202,13 @@ def test_gigachat_vision_list_content():
 def _pytesseract_available() -> bool:
     try:
         import pytesseract  # noqa: F401
+
         return True
     except ImportError:
         return False
 
 
-@pytest.mark.skipif(
-    not _pytesseract_available(), reason="pytesseract not installed"
-)
+@pytest.mark.skipif(not _pytesseract_available(), reason="pytesseract not installed")
 def test_tesseract_provider_mock():
     """TesseractProvider с моком pytesseract."""
     import sys
@@ -222,7 +219,5 @@ def test_tesseract_provider_mock():
 
     with patch.dict(sys.modules, {"pytesseract": mock_pytesseract}):
         provider = TesseractProvider()
-        text = asyncio.run(
-            provider.extract_text(b"fake-image", "image/jpeg")
-        )
+        text = asyncio.run(provider.extract_text(b"fake-image", "image/jpeg"))
         assert text == "OCR текст"

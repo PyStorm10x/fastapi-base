@@ -57,9 +57,7 @@ class FieldReportExtraction(BaseModel):
 class ShiftHandoverExtraction(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    shift_status: Literal[
-        "completed_ok", "completed_with_issues", "failed", "unknown"
-    ]
+    shift_status: Literal["completed_ok", "completed_with_issues", "failed", "unknown"]
     equipment_issues: list[str] = []
     inventory_notes: str | None = None
     safety_incidents: list[str] = []
@@ -76,9 +74,7 @@ class FinanceItem(BaseModel):
     description: str | None = None
     occurred_at: datetime | None = None
     vendor: str | None = None
-    payment_method: Literal[
-        "cash", "card", "transfer", "unknown"
-    ] | None = None
+    payment_method: Literal["cash", "card", "transfer", "unknown"] | None = None
 
 
 class FinanceExtraction(BaseModel):
@@ -134,8 +130,7 @@ def get_template(name: str) -> ExtractionTemplate:
     except KeyError as exc:
         available = ", ".join(sorted(TEMPLATES))
         raise KeyError(
-            f"Unknown extraction template: {name!r}. "
-            f"Available: {available}"
+            f"Unknown extraction template: {name!r}. Available: {available}"
         ) from exc
 
 

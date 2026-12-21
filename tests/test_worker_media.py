@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import services.retry as retry_module
 import worker
+from max_integration.client import MaxFileTooLarge
 from max_integration.models import VoiceMessage
 from services.crypto import encrypt
 from services.document import (
@@ -42,13 +43,17 @@ class FakeMaxClient:
         self.sent: list[tuple[str, str, str]] = []
         self.file_calls: list[tuple[str, str]] = []
 
-    async def get_file(self, bot_token: str, file_id: str) -> bytes:
+    async def get_file(
+        self, bot_token: str, file_id: str, max_bytes: int | None = None
+    ) -> bytes:
         self.file_calls.append((bot_token, file_id))
-        return self.files.get(file_id, b"file-bytes")
+        data = self.files.get(file_id, b"file-bytes")
+        # Эмулируем контракт реального клиента: обрыв на лимите.
+        if max_bytes is not None and len(data) > max_bytes:
+            raise MaxFileTooLarge("file exceeds limit")
+        return data
 
-    async def send_message(
-        self, bot_token: str, chat_id: str, text: str
-    ) -> dict:
+    async def send_message(self, bot_token: str, chat_id: str, text: str) -> dict:
         self.sent.append((bot_token, chat_id, text))
         return {"ok": True}
 
@@ -104,9 +109,7 @@ class FakeDocument(DocumentProvider):
         self.error = error
         self.calls: list[tuple[bytes, str, str]] = []
 
-    async def extract_text(
-        self, file_bytes: bytes, filename: str, mime: str
-    ) -> str:
+    async def extract_text(self, file_bytes: bytes, filename: str, mime: str) -> str:
         self.calls.append((file_bytes, filename, mime))
         if self.error is not None:
             raise self.error
@@ -346,9 +349,7 @@ async def test_image_vision_unavailable_fails(factory):
 
 async def test_image_too_large_fails(factory):
     await _add_voice(factory, 1, "image", file_id="img-1")
-    max_client = FakeMaxClient(
-        {"img-1": b"x" * (worker.MAX_FILE_SIZE_BYTES + 1)}
-    )
+    max_client = FakeMaxClient({"img-1": b"x" * (worker.MAX_FILE_SIZE_BYTES + 1)})
     vision = FakeVision()
     ctx = _ctx(factory, max_client=max_client, vision=vision)
 
@@ -390,9 +391,7 @@ async def test_document_pdf_finance_creates_task(factory):
     assert tasks[0].title == "Расход: 3500 RUB"
     assert stt.calls == 0
     assert vision.calls == []
-    assert document.calls == [
-        (b"pdf-bytes", "bill.pdf", "application/octet-stream")
-    ]
+    assert document.calls == [(b"pdf-bytes", "bill.pdf", "application/octet-stream")]
     assert llm.calls == ["Счёт: цемент 3500 рублей"]
 
 
@@ -487,9 +486,7 @@ async def test_document_xls_unsupported(factory):
     assert document.calls == []
     assert max_client.file_calls == []
     assert len(ctx["max_client"].sent) == 1
-    assert (
-        ctx["max_client"].sent[0][2] == worker.MSG_XLS_UNSUPPORTED
-    )
+    assert ctx["max_client"].sent[0][2] == worker.MSG_XLS_UNSUPPORTED
     assert '"status": "failed"' in ctx["redis"].data["voice:msg-1"]
 
 
@@ -520,9 +517,7 @@ async def test_document_too_large_fails(factory):
         file_id="doc-1",
         original_filename="big.pdf",
     )
-    max_client = FakeMaxClient(
-        {"doc-1": b"x" * (worker.MAX_DOCUMENT_SIZE_BYTES + 1)}
-    )
+    max_client = FakeMaxClient({"doc-1": b"x" * (worker.MAX_DOCUMENT_SIZE_BYTES + 1)})
     document = FakeDocument()
     ctx = _ctx(factory, max_client=max_client, document=document)
 
@@ -588,7 +583,10 @@ async def test_idempotency_text_image_document(factory):
     await _add_voice(factory, 1, "text", text_content="текст")
     await _add_voice(factory, 2, "image", file_id="img-2")
     await _add_voice(
-        factory, 3, "document", file_id="doc-3",
+        factory,
+        3,
+        "document",
+        file_id="doc-3",
         original_filename="a.txt",
     )
     max_client = FakeMaxClient({"img-2": b"img", "doc-3": b"doc"})

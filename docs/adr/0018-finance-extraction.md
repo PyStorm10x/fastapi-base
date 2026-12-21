@@ -35,9 +35,7 @@ class FinanceItem(BaseModel):
     description: str | None = None
     occurred_at: datetime | None = None
     vendor: str | None = None
-    payment_method: Literal[
-        "cash", "card", "transfer", "unknown"
-    ] | None = None
+    payment_method: Literal["cash", "card", "transfer", "unknown"] | None = None
 
 
 class FinanceExtraction(BaseModel):

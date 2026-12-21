@@ -15,10 +15,19 @@ class STTUnavailable(Exception):
     """Все STT-провайдеры недоступны (не retryable — уже все попробовали)."""
 
 
+class STTTransientError(Exception):
+    """Временный сбой STT (сеть/таймаут) — имеет смысл повторить.
+
+    Отделён от STTUnavailable, чтобы retry_async в воркере отличал
+    одиночный сетевой сбой от «провайдер не настроен/не отвечает».
+    """
+
+    retryable = True
+
+
 class STTProvider(ABC):
     @abstractmethod
-    async def transcribe(self, file_bytes: bytes, mime: str) -> str:
-        ...
+    async def transcribe(self, file_bytes: bytes, mime: str) -> str: ...
 
 
 class StubProvider(STTProvider):
@@ -41,8 +50,7 @@ class GigaAMProvider(STTProvider):
     ) -> None:
         self._http = http_client
         self._base_url = (
-            base_url
-            or os.getenv("GIGAAM_URL", "http://localhost:8001")
+            base_url or os.getenv("GIGAAM_URL", "http://localhost:8001")
         ).rstrip("/")
 
     async def transcribe(self, file_bytes: bytes, mime: str) -> str:
@@ -64,8 +72,10 @@ class GigaAMProvider(STTProvider):
             if not text:
                 raise STTUnavailable("GigaAM returned empty transcript")
             return text
-        except STTUnavailable:
+        except (STTUnavailable, STTTransientError):
             raise
+        except (httpx.TimeoutException, httpx.ConnectError) as exc:
+            raise STTTransientError("GigaAM network error") from exc
         except Exception as exc:
             raise STTUnavailable("GigaAM unavailable") from exc
 
@@ -105,12 +115,23 @@ class SaluteSpeechProvider(STTProvider):
                     )
             response.raise_for_status()
             data = response.json()
-            text = data.get("text") or " ".join(data.get("result") or [])
+            # result может прийти и строкой, и списком фрагментов.
+            # " ".join() по строке разобрал бы текст на отдельные буквы.
+            result = data.get("result")
+            if isinstance(result, str):
+                text = result
+            elif isinstance(result, list):
+                text = " ".join(part for part in result if isinstance(part, str))
+            else:
+                text = ""
+            text = data.get("text") or text
             if not text:
                 raise STTUnavailable("SaluteSpeech returned empty transcript")
             return text
-        except STTUnavailable:
+        except (STTUnavailable, STTTransientError):
             raise
+        except (httpx.TimeoutException, httpx.ConnectError) as exc:
+            raise STTTransientError("SaluteSpeech network error") from exc
         except Exception as exc:
             raise STTUnavailable("SaluteSpeech unavailable") from exc
 
@@ -154,14 +175,19 @@ class FallbackProvider(STTProvider):
         self._secondary = secondary
 
     async def transcribe(self, file_bytes: bytes, mime: str) -> str:
+        primary_transient = False
         try:
             return await self._primary.transcribe(file_bytes, mime)
         except Exception as exc:  # noqa: BLE001
+            primary_transient = isinstance(exc, STTTransientError)
             logger.warning("Primary STT provider failed: %s", type(exc).__name__)
         try:
             return await self._secondary.transcribe(file_bytes, mime)
         except Exception as exc:
-            logger.warning(
-                "Secondary STT provider failed: %s", type(exc).__name__
-            )
+            logger.warning("Secondary STT provider failed: %s", type(exc).__name__)
+            # Если primary упал по сети, а secondary не настроен —
+            # сохраняем признак транзиентности, чтобы retry_async
+            # сделал повторную попытку.
+            if primary_transient:
+                raise STTTransientError("All STT providers failed transiently") from exc
             raise STTUnavailable("All STT providers failed") from exc

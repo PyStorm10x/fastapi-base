@@ -1,8 +1,11 @@
+import logging
 from typing import Any
 
-from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Query, WebSocket
 
 from auth import decode_token
+
+logger = logging.getLogger(__name__)
 
 
 class ConnectionManager:
@@ -48,9 +51,7 @@ router = APIRouter(tags=["websocket"])
 
 
 @router.websocket("/ws/tasks")
-async def tasks_websocket(
-    websocket: WebSocket, token: str = Query(default="")
-) -> None:
+async def tasks_websocket(websocket: WebSocket, token: str = Query(default="")) -> None:
     # Осознанный trade-off по спецификации: токен передаётся в query-параметре
     # и может попасть в access-логи. Для продакшена рекомендуется
     # cookie / Authorization-header.
@@ -68,6 +69,12 @@ async def tasks_websocket(
     await ws_manager.connect(user_id, websocket)
     try:
         while True:
+            # receive_text может бросить не только WebSocketDisconnect:
+            # при обрыве сети без корректного close-фрейма —
+            # ConnectionResetError/RuntimeError. Ловим всё, иначе сокет
+            # навсегда остаётся в _connections (утечка памяти).
             await websocket.receive_text()
-    except WebSocketDisconnect:
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("WebSocket receive ended: %s", type(exc).__name__)
+    finally:
         ws_manager.disconnect(user_id, websocket)

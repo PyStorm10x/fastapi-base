@@ -5,6 +5,7 @@ Revises: f6b2c5d4e9a3
 Create Date: 2026-12-18 01:00:00.000000
 
 """
+
 from typing import Sequence, Union
 
 import sqlalchemy as sa
@@ -37,9 +38,7 @@ def upgrade() -> None:
                 server_default="task",
             )
         )
-        batch_op.add_column(
-            sa.Column("extracted_data", sa.JSON(), nullable=True)
-        )
+        batch_op.add_column(sa.Column("extracted_data", sa.JSON(), nullable=True))
         batch_op.create_index(
             "ix_tasks_user_id_template_type",
             ["user_id", "template_type"],

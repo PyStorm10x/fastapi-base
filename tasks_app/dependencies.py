@@ -5,9 +5,7 @@ from tasks_app import repository
 from tasks_app.models import Task
 
 
-async def get_task_or_404(
-    session: AsyncSession, user_id: int, task_id: int
-) -> Task:
+async def get_task_or_404(session: AsyncSession, user_id: int, task_id: int) -> Task:
     task = await repository.get_by_id(session, user_id, task_id)
     if task is None:
         raise HTTPException(

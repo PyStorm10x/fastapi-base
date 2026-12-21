@@ -6,9 +6,7 @@ from tasks_app.models import Task
 
 
 async def _auth_headers(client, email: str) -> dict[str, str]:
-    await client.post(
-        "/auth/register", json={"email": email, "password": "secret123"}
-    )
+    await client.post("/auth/register", json={"email": email, "password": "secret123"})
     login = await client.post(
         "/auth/login", data={"username": email, "password": "secret123"}
     )

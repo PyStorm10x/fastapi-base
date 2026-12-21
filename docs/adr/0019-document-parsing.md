@@ -59,7 +59,7 @@
   выбор (`pdf`, `docx`, `txt`, `xlsx`) — **только провайдер без fallback**;
   `auto` — `FallbackDocumentProvider`.
 - Лимит размера документа 20 MB (`MAX_DOCUMENT_SIZE_BYTES` в webhook и
-  worker), в `Dockerfile` добавлены `tesseract-ocr`, `tesseract-ocr-rus`,
+  worker), в `deploy/Dockerfile` добавлены `tesseract-ocr`, `tesseract-ocr-rus`,
   `tesseract-ocr-eng`, `libgl1`, `libglib2.0-0`; в `requirements.txt` —
   `pypdf`, `python-docx`, `PyMuPDF`, `openpyxl`.
 
@@ -143,7 +143,7 @@
   [`worker.py`](../../worker.py),
   [`config.py`](../../config.py),
   [`requirements.txt`](../../requirements.txt),
-  [`Dockerfile`](../../Dockerfile)
+  [`deploy/Dockerfile`](../../deploy/Dockerfile)
 - Guide: [../guides/how-media-and-finance-work.md](../guides/how-media-and-finance-work.md)
 - Связанные ADR: [ADR-0017](0017-multi-media-input.md),
   [ADR-0006](0006-stt-provider-abstraction.md)

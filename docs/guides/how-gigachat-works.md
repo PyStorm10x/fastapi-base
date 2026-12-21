@@ -157,7 +157,7 @@ return TaskExtraction.model_validate(content)
   `failed`.
 - `pytest tests/test_stt_llm.py -k llm_invalid_json_retries_then_succeeds` —
   повтор на `LLMInvalidResponse`.
-- `docker compose logs arq-worker | grep -E 'stage=llm_(start|done|failed)'`.
+- `docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs arq-worker | grep -E 'stage=llm_(start|done|failed)'`.
 - `psql ... -c "SELECT transcript FROM voice_messages ORDER BY id DESC LIMIT 3;"`
   — что распознал STT и ушло в LLM.
 

@@ -39,13 +39,13 @@ class FakeMaxClient:
         self.sent: list[tuple[str, str, str]] = []
         self.file_calls: list[tuple[str, str]] = []
 
-    async def get_file(self, bot_token: str, file_id: str) -> bytes:
+    async def get_file(
+        self, bot_token: str, file_id: str, max_bytes: int | None = None
+    ) -> bytes:
         self.file_calls.append((bot_token, file_id))
         return self.files.get(file_id, b"audio")
 
-    async def send_message(
-        self, bot_token: str, chat_id: str, text: str
-    ) -> dict:
+    async def send_message(self, bot_token: str, chat_id: str, text: str) -> dict:
         self.sent.append((bot_token, chat_id, text))
         return {"ok": True}
 
@@ -218,7 +218,11 @@ async def test_process_voice_stt_failure_sends_error(worker_env):
 
 async def test_process_voice_llm_5xx_retries_then_fails(worker_env):
     llm = FlakyLLM(
-        [LLMUnavailable("5xx", 503), LLMUnavailable("5xx", 503), LLMUnavailable("5xx", 503)]
+        [
+            LLMUnavailable("5xx", 503),
+            LLMUnavailable("5xx", 503),
+            LLMUnavailable("5xx", 503),
+        ]
     )
     ctx = _ctx(worker_env, llm=llm)
     await worker.process_voice(ctx, 1)
@@ -293,9 +297,7 @@ async def test_gigachat_extract_for_each_template(name):
 
     template = TEMPLATES[name]
     captured: list[httpx.Request] = []
-    client, http = _gigachat_client(
-        _json.dumps(_GIGACHAT_PAYLOADS[name]), captured
-    )
+    client, http = _gigachat_client(_json.dumps(_GIGACHAT_PAYLOADS[name]), captured)
     try:
         result = await client.extract("транскрипт", template)
     finally:
@@ -306,10 +308,7 @@ async def test_gigachat_extract_for_each_template(name):
     body = _json.loads(captured[0].content)
     assert body["temperature"] == 0
     assert body["response_format"]["type"] == "json_schema"
-    assert (
-        body["response_format"]["json_schema"]["schema"]
-        == template.json_schema
-    )
+    assert body["response_format"]["json_schema"]["schema"] == template.json_schema
     assert template.name in body["messages"][1]["content"]
 
 
@@ -357,9 +356,7 @@ async def test_max_client_uses_authorization_header():
         assert "access_token" not in request.url.params
 
 
-async def test_duplicate_max_message_id_webhook_and_worker(
-    client, db_engine
-):
+async def test_duplicate_max_message_id_webhook_and_worker(client, db_engine):
     from test_webhook import FakePool, _headers, _voice_update
 
     from main import app

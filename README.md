@@ -1,8 +1,3 @@
-<p align="center">
-  <img src="docs/logo.png" alt="Голос → задача" width="120">
-  <!-- TODO: заменить docs/logo.png на реальный логотип (120×120 PNG или SVG) -->
-</p>
-
 <h1 align="center">Голос → задача</h1>
 
 <p align="center">
@@ -11,22 +6,15 @@
 </p>
 
 <p align="center">
-  <img src="https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg" alt="CI">
-  <!-- TODO: заменить OWNER/REPO на реальный GitHub-путь после push -->
+  <img src="https://github.com/PyStorm10x/fastapi-base/actions/workflows/ci.yml/badge.svg" alt="CI">
   <img src="https://img.shields.io/badge/python-3.12-blue" alt="Python 3.12">
   <img src="https://img.shields.io/badge/FastAPI-powered-brightgreen" alt="FastAPI">
   <img src="https://img.shields.io/badge/PostgreSQL-16-blue" alt="PostgreSQL 16">
-  <img src="https://img.shields.io/badge/tests-196%20passed%20%7C%201%20skipped-brightgreen" alt="Tests">
+  <img src="https://img.shields.io/badge/tests-209%20passed%20%7C%201%20skipped-brightgreen" alt="Tests">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="License MIT">
 </p>
 
 ## Демо
-
-![Голосовое → задача](docs/demo-voice-to-task.gif)
-<!-- TODO: записать гифку сценария «голосовое в MAX → задача в портале» -->
-
-![Портал](docs/demo-portal.png)
-<!-- TODO: скриншот /portal/tasks со списком задач, включая finance -->
 
 Голосовое в MAX → задача в портале за ≤30 секунд.
 
@@ -42,8 +30,9 @@
 Один движок под разные сегменты: отдел продаж, стройка/клининг, производство,
 ИП с финансовым учётом.
 
-FastAPI + SQLAlchemy 2.0 async + Alembic + ARQ + Redis + PostgreSQL, 196 тестов
-(SQLite + PostgreSQL), CI на двух диалектах, Docker Compose с Traefik (TLS).
+FastAPI + SQLAlchemy 2.0 async + Alembic + ARQ + Redis + PostgreSQL, 209 тестов
+(SQLite + PostgreSQL), CI на двух диалектах, деплой в Docker Compose за
+существующим Traefik (TLS).
 
 ## Возможности
 
@@ -63,10 +52,11 @@ FastAPI + SQLAlchemy 2.0 async + Alembic + ARQ + Redis + PostgreSQL, 196 тес�
   секреты не в логах и не в API-ответах.
 - 🔁 **Retry с классификацией**: транзиентные (5xx/429/сеть) — 3 попытки
   с backoff; постоянные — сразу failed + `MSG_RETRY`.
-- 🧪 **196 тестов**, CI: `test-sqlite` (ruff + pytest) и `test-postgres`
+- 🧪 **209 тестов**, CI: `test-sqlite` (ruff + pytest) и `test-postgres`
   (PostgreSQL 16 + `TEST_DB_URL`).
-- 🐳 **Docker Compose** (postgres, redis, api, arq-worker, traefik)
-  с автоматическим TLS от Let's Encrypt.
+- 🐳 **Docker Compose** (`deploy/`: postgres, redis, api, arq-worker) за
+  существующим Traefik с TLS от Let's Encrypt; CI публикует образ в Docker Hub
+  и деплоит по SSH.
 
 **Почему STT за абстракцией.** SaluteSpeech — внешний API с меняющимися
 условиями (продажа пакетов физлицам прекращена), а GigaAM можно развернуть
@@ -118,52 +108,56 @@ Webhook принимает voice/text/image/document → ARQ → воркер: S
 
 ## Быстрый старт
 
-### Docker Compose (рекомендуется)
+### Локально
 
 ```bash
 cp .env.example .env
-# заполнить в .env: JWT_SECRET, FERNET_KEY, GIGACHAT_CREDENTIALS, DOMAIN, ACME_EMAIL
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-touch acme.json && chmod 600 acme.json
-docker compose up -d --build
-curl -k https://<DOMAIN>/health   # → {"status":"ok"}
+# заполнить JWT_SECRET, FERNET_KEY, GIGACHAT_CREDENTIALS
+# PostgreSQL и Redis — на localhost (или укажите SQLite в DB_URL)
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+alembic upgrade head
+uvicorn main:app --reload                           # в отдельном терминале: arq worker.WorkerSettings
+curl http://localhost:8000/health                   # → {"status":"ok"}
 ```
 
 После старта: `/register` → `/login` → `/portal/tasks` → в настройках указать
 `bot_token` и `webhook_secret` MAX-бота → отправить боту сообщение.
 
-### Локально без Docker
-
-```bash
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-alembic upgrade head
-uvicorn main:app --reload                           # в отдельном терминале: arq worker.WorkerSettings
-```
-
 > В dev без запущенного Redis старт приложения занимает ~10–11 секунд
 > (ретраи подключения ARQ pool), после чего webhook возвращает 503, пока
 > Redis не появится. В проде с Redis этого нет.
 
-Пошагово — [docs/development/setup.md](docs/development/setup.md), деплой на
-VPS — [docs/VPS_CHECKLIST.md](docs/VPS_CHECKLIST.md).
+### Production-деплой
+
+На сервере с уже работающим Traefik используется конфигурация из `deploy/`:
+`deploy/docker-compose.yml` (postgres, redis, api, arq-worker во внешней сети
+`web`), `deploy/Dockerfile` и `deploy/deploy.sh`. Шаблон окружения — единый
+`.env.example` (на сервере `cp .env.example deploy/.env`). Push в `main`
+запускает GitHub Actions: тесты → сборка и публикация образа `voice-task` в
+Docker Hub → SSH-деплой → Telegram-уведомление. Подробно —
+[docs/operations/deployment.md](docs/operations/deployment.md) и
+[docs/VPS_CHECKLIST.md](docs/VPS_CHECKLIST.md).
+
+Пошагово локально — [docs/development/setup.md](docs/development/setup.md).
 
 ### Переменные окружения
 
 | Переменная | Назначение | Пример |
 |---|---|---|
-| `DB_URL` | DSN PostgreSQL (asyncpg) или SQLite для dev | `postgresql+asyncpg://app:app@postgres:5432/app` |
-| `REDIS_URL` | Redis для ARQ и Pub/Sub | `redis://redis:6379/0` |
-| `JWT_SECRET` | Секрет подписи JWT | `change-me-in-production` |
+| `DB_URL` | DSN PostgreSQL (asyncpg) или SQLite для dev | `postgresql+asyncpg://app:app@localhost:5432/app` |
+| `REDIS_URL` | Redis для ARQ и Pub/Sub | `redis://localhost:6379/0` |
+| `JWT_SECRET` | Секрет подписи JWT (обязателен, ≥32 символов) | `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
 | `FERNET_KEY` | Ключ шифрования секретов бота | `Fernet.generate_key()` |
 | `GIGACHAT_CREDENTIALS` | Base64 `client_id:client_secret` для OAuth | `change-me` |
 | `STT_PROVIDER` | `stub` / `gigaam` / `salutespeech` | `stub` |
 | `VISION_PROVIDER` | `stub` / `tesseract` / `gigachat` / `auto` | `stub` |
 | `DOCUMENT_PROVIDER` | `auto` / `pdf` / `docx` / `txt` / `xlsx` / `stub` | `auto` |
 | `MAX_WEBHOOK_BASE_URL` | Публичный HTTPS-адрес для webhook MAX | `https://your-domain.example` |
-| `DOMAIN` / `ACME_EMAIL` | Домен и email для Traefik / Let's Encrypt | `your-domain.example` |
 
-Полный список — в [`.env.example`](.env.example).
+Полный список переменных (локальный запуск и production: `DOMAIN`,
+`TRAEFIK_*`, `POSTGRES_*`, `DOCKER_USERNAME`) — в едином
+[`.env.example`](.env.example).
 
 ## Стек
 
@@ -177,12 +171,12 @@ VPS — [docs/VPS_CHECKLIST.md](docs/VPS_CHECKLIST.md).
 | Vision | GigaChat Vision, Tesseract (lang=rus+eng), stub |
 | Документы | pypdf, python-docx, PyMuPDF (OCR-фолбэк), openpyxl |
 | Frontend | Jinja2 + HTMX (без SPA) |
-| Деплой | Docker Compose, Traefik (Let's Encrypt), multi-stage Dockerfile |
+| Деплой | `deploy/docker-compose.yml` за существующим Traefik, multi-stage `deploy/Dockerfile`, GitHub Actions → Docker Hub |
 | Тесты и качество | pytest, pytest-asyncio, httpx.AsyncClient, SQLite + PostgreSQL; ruff, GitHub Actions (`test-sqlite`, `test-postgres`) |
 
 ## Тесты и качество
 
-- **196 passed, 1 skipped** (SQLite in-memory и PostgreSQL 16).
+- **209 passed, 1 skipped** (SQLite in-memory и PostgreSQL 16).
 - CI: `test-sqlite` (ruff + pytest) и `test-postgres` (сервисы postgres+redis,
   `TEST_DB_URL`).
 - Покрыто: auth/JWT, CRUD задач, изоляция пользователей, soft-delete,

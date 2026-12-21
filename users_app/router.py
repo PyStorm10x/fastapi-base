@@ -34,9 +34,16 @@ async def login(
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> Token:
-    user = await services.authenticate(
-        session, form_data.username, form_data.password
-    )
+    try:
+        user = await services.authenticate(
+            session, form_data.username, form_data.password
+        )
+    except services.PasswordTooLongError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

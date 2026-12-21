@@ -52,8 +52,9 @@
 
 Да: `bot_token` и `webhook_secret` хранятся в базе в зашифрованном виде
 (Fernet), а через API наружу не отдаются — только флаг `has_token`. Для
-работы бота нужен ключ `FERNET_KEY`, который лежит в `.env` на сервере, а не
-в базе. Подробнее: [adr/0007-fernet-encryption.md](adr/0007-fernet-encryption.md).
+работы бота нужен ключ `FERNET_KEY`, который лежит в `.env` (локально) или
+`deploy/.env` (на сервере), а не в базе. Подробнее:
+[adr/0007-fernet-encryption.md](adr/0007-fernet-encryption.md).
 
 ### Почему задача появилась не сразу?
 
@@ -137,7 +138,8 @@ ARQ — асинхронная очередь на Redis, в котором пр
 Унаследовать `STTProvider` в `services/stt.py`, реализовать
 `async def transcribe(file_bytes, mime) -> str`, добавить ветку в
 `get_stt_provider` (при необходимости — новую переменную в `config.py` и
-`.env.example`). Подробнее: [guides/how-stt-works.md](guides/how-stt-works.md).
+`.env.example`). Подробнее:
+[guides/how-stt-works.md](guides/how-stt-works.md).
 
 ### Как тестировать webhook?
 
@@ -171,15 +173,15 @@ ARQ — асинхронная очередь на Redis, в котором пр
 
 ### Как задеплоить на VPS?
 
-Linux VPS с Docker Compose, домен с A-записью, `.env`, `acme.json` с правами
-`600`, `docker compose up -d --build`. Пошагово —
-[operations/deployment.md](operations/deployment.md) и
-[VPS_CHECKLIST.md](VPS_CHECKLIST.md).
+Linux VPS с Docker и существующим Traefik, домен с A-записью, заполненный
+`deploy/.env`, сеть Traefik (`web`). Деплой — push в `main` или
+`bash deploy/deploy.sh`. Пошагово — [operations/deployment.md](operations/deployment.md)
+и [VPS_CHECKLIST.md](VPS_CHECKLIST.md).
 
 ### Где смотреть логи и что делать при ошибках?
 
-Логи — JSON в stdout (`docker compose logs api arq-worker`), в них есть
-`request_id` и `stage`. Типовые проблемы — в таблице
+Логи — JSON в stdout (`docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api arq-worker`),
+в них есть `request_id` и `stage`. Типовые проблемы — в таблице
 [operations/troubleshooting.md](operations/troubleshooting.md), мониторинг —
 в [operations/monitoring.md](operations/monitoring.md).
 

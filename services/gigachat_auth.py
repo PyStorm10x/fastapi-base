@@ -3,6 +3,8 @@
 Используется GigaChatClient и GigaChatVisionProvider.
 """
 
+from uuid import uuid4
+
 import httpx
 
 from config import settings
@@ -13,9 +15,7 @@ GIGACHAT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
 class GigaChatAuthError(Exception):
     """Ошибка OAuth GigaChat."""
 
-    def __init__(
-        self, message: str, status_code: int | None = None
-    ) -> None:
+    def __init__(self, message: str, status_code: int | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
 
@@ -23,9 +23,7 @@ class GigaChatAuthError(Exception):
 class GigaChatUnavailable(Exception):
     """GigaChat недоступен (сеть, 5xx, 429)."""
 
-    def __init__(
-        self, message: str, status_code: int | None = None
-    ) -> None:
+    def __init__(self, message: str, status_code: int | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.retryable = True
@@ -54,7 +52,8 @@ async def get_access_token(
                 oauth_url,
                 headers={
                     "Authorization": f"Basic {credentials}",
-                    "RqUID": "00000000-0000-0000-0000-000000000000",
+                    # GigaChat требует уникальный RqUID на каждый запрос.
+                    "RqUID": str(uuid4()),
                     "Content-Type": "application/x-www-form-urlencoded",
                 },
                 data={
@@ -68,7 +67,7 @@ async def get_access_token(
                     oauth_url,
                     headers={
                         "Authorization": f"Basic {credentials}",
-                        "RqUID": "00000000-0000-0000-0000-000000000000",
+                        "RqUID": str(uuid4()),
                         "Content-Type": "application/x-www-form-urlencoded",
                     },
                     data={
@@ -80,17 +79,11 @@ async def get_access_token(
         raise GigaChatUnavailable("GigaChat OAuth network error") from exc
 
     if response.status_code in (401, 403):
-        raise GigaChatAuthError(
-            "GigaChat OAuth rejected", response.status_code
-        )
+        raise GigaChatAuthError("GigaChat OAuth rejected", response.status_code)
     if response.status_code >= 500 or response.status_code == 429:
-        raise GigaChatUnavailable(
-            "GigaChat OAuth unavailable", response.status_code
-        )
+        raise GigaChatUnavailable("GigaChat OAuth unavailable", response.status_code)
     if response.status_code >= 400:
-        raise GigaChatAuthError(
-            "GigaChat OAuth error", response.status_code
-        )
+        raise GigaChatAuthError("GigaChat OAuth error", response.status_code)
 
     data = response.json()
     token = data.get("access_token")

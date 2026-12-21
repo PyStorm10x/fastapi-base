@@ -29,7 +29,7 @@ Webhook от MAX должен отвечать быстро: MAX ретраит 
 - пул ARQ создаётся в `lifespan` FastAPI (`main.py:39–45`) и лежит в
   `app.state.arq_pool`; если Redis недоступен — `None` и webhook отвечает 503
   (см. [ADR-0013](0013-503-on-arq-pool-none.md));
-- запуск воркера — `arq worker.WorkerSettings` (в `docker-compose.yml:55`
+- запуск воркера — `arq worker.WorkerSettings` (в `deploy/docker-compose.yml`
   сервис `arq-worker`).
 
 ## Последствия
@@ -92,6 +92,6 @@ Webhook от MAX должен отвечать быстро: MAX ретраит 
 
 ## Ссылки и связанные документы
 
-- Код: [`worker.py`](../../worker.py), [`max_integration/webhook.py`](../../max_integration/webhook.py), [`main.py`](../../main.py), [`requirements.txt`](../../requirements.txt), [`docker-compose.yml`](../../docker-compose.yml)
+- Код: [`worker.py`](../../worker.py), [`max_integration/webhook.py`](../../max_integration/webhook.py), [`main.py`](../../main.py), [`requirements.txt`](../../requirements.txt), [`deploy/docker-compose.yml`](../../deploy/docker-compose.yml)
 - Документация: ARQ — [README / WorkerSettings](https://arq-docs.helpmanual.io/), [enqueue_job](https://arq-docs.helpmanual.io/#arq.connections.ArqRedis.enqueue_job)
 - Связанные ADR: [ADR-0004](0004-redis-single-instance.md), [ADR-0013](0013-503-on-arq-pool-none.md)

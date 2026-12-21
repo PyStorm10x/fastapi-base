@@ -171,7 +171,7 @@ reply` и ответ не отправляется.
   - Почему: URL webhook строится из `MAX_WEBHOOK_BASE_URL`
     (`settings_app/services.py:32`); при дефолтном `https://your-domain.example`
     MAX будет ходить не туда.
-  - Как избежать: задать реальный HTTPS-домен в `.env`.
+  - Как избежать: задать реальный HTTPS-домен в `deploy/.env`.
 - **Ловушка 5:** оставить `is_active=False` после смены бота.
   - Почему: `verify_max_secret` вернёт 403 `Bot is inactive`.
   - Как избежать: повторный `PUT /settings/max` ставит `is_active=True`.
@@ -184,7 +184,7 @@ reply` и ответ не отправляется.
   дубликат не создаёт вторую `voice_messages`.
 - `pytest tests/test_stt_llm.py -k max_client_uses_authorization_header` —
   заголовок авторизации MAX.
-- `docker compose logs api | grep -E 'stage=(received|ignored|enqueued|error)'`
+- `docker compose -f deploy/docker-compose.yml --env-file deploy/.env logs api | grep -E 'stage=(received|ignored|enqueued|error)'`
   — что происходит с webhook.
 - `psql ... -c "SELECT id, max_message_id, chat_id FROM voice_messages ORDER BY id DESC LIMIT 5;"`
   — сохранённые голосовые.

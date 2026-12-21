@@ -9,6 +9,13 @@ from alembic import context
 from config import settings
 from shared import Base
 
+# Модели должны быть импортированы до чтения Base.metadata, иначе
+# autogenerate/check видят пустую схему и предлагают удалить все таблицы.
+import max_integration.models  # noqa: E402,F401
+import settings_app.models  # noqa: E402,F401
+import tasks_app.models  # noqa: E402,F401
+import users_app.models  # noqa: E402,F401
+
 config = context.config
 
 if config.config_file_name is not None:

@@ -4,11 +4,11 @@ from typing import Any
 import httpx
 from arq.connections import RedisSettings
 from redis.asyncio import Redis
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from config import settings
-from max_integration.client import MaxClient
+from max_integration.client import MaxClient, MaxFileTooLarge
 from max_integration.events import WS_CHANNEL, build_event
 from max_integration.models import VoiceMessage
 from services.crypto import decrypt
@@ -29,7 +29,12 @@ from services.llm import (
 )
 from services.logging import request_id_var, setup_logging
 from services.retry import retry_async
-from services.stt import STTProvider, STTUnavailable, get_stt_provider
+from services.stt import (
+    STTProvider,
+    STTTransientError,
+    STTUnavailable,
+    get_stt_provider,
+)
 from services.vision import (
     VisionProvider,
     VisionUnavailable,
@@ -46,13 +51,26 @@ logger = logging.getLogger(__name__)
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
 MAX_DOCUMENT_SIZE_BYTES = 20 * 1024 * 1024
 
+# Длины колонок Task (tasks_app/models.py) — обрезаем перед записью.
+_MAX_TITLE_LEN = 500
+_MAX_ASSIGNEE_LEN = 255
+
+
+def _truncate(value: str | None, limit: int) -> str | None:
+    """Обрезает строку до длины колонки.
+
+    LLM может вернуть строку длиннее колонки. На PostgreSQL это
+    DataError (не IntegrityError), который ARQ не перехватывает и
+    перезапускает весь пайплайн с STT/LLM.
+    """
+    if value is None:
+        return None
+    return value[:limit]
+
+
 MSG_RETRY = "Не смог обработать голосовое, попробуйте ещё раз"
-MSG_NOT_RECOGNIZED = (
-    "Не смог распознать задачу, попробуйте переформулировать"
-)
-MSG_XLS_UNSUPPORTED = (
-    "XLS не поддерживается, пришлите файл в формате XLSX"
-)
+MSG_NOT_RECOGNIZED = "Не смог распознать задачу, попробуйте переформулировать"
+MSG_XLS_UNSUPPORTED = "XLS не поддерживается, пришлите файл в формате XLSX"
 
 
 async def _set_voice_status(
@@ -81,11 +99,7 @@ def _build_reply(
     if template.name == "task":
         if extraction.title == NOT_RECOGNIZED_TITLE:
             return MSG_NOT_RECOGNIZED
-        due = (
-            extraction.due_at.isoformat()
-            if extraction.due_at
-            else "не указан"
-        )
+        due = extraction.due_at.isoformat() if extraction.due_at else "не указан"
         return f"Задача создана: {extraction.title}, срок: {due}"
     if template.name == "crm_activity":
         return (
@@ -95,9 +109,7 @@ def _build_reply(
     if template.name == "field_report":
         return f"Отчёт сохранён: {fields['title']}"
     if template.name == "shift_handover":
-        return (
-            f"Передача смены сохранена: {extraction.shift_status}"
-        )
+        return f"Передача смены сохранена: {extraction.shift_status}"
     if template.name == "finance":
         # fields["title"] уже содержит finance-формулировку из ФАЗЫ 1:
         # «Расход: 3500 RUB» для одной операции или
@@ -119,9 +131,7 @@ async def process_voice(
             request_id_var.reset(token)
 
 
-async def _process_voice(
-    ctx: dict[str, Any], voice_message_id: int
-) -> None:
+async def _process_voice(ctx: dict[str, Any], voice_message_id: int) -> None:
     session_factory = ctx["session_factory"]
     max_client: MaxClient = ctx["max_client"]
     stt: STTProvider = ctx["stt_provider"]
@@ -166,49 +176,37 @@ async def _process_voice(
                     "voice_message_id=%s stage=text_empty",
                     voice_message_id,
                 )
-                await _set_voice_status(
-                    redis, voice.max_message_id, "failed"
-                )
-                await _send_reply(
-                    max_client, bot_token, voice.chat_id, MSG_RETRY
-                )
+                await _set_voice_status(redis, voice.max_message_id, "failed")
+                await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
                 return
             transcript = voice.text_content
         elif voice.message_type == "image":
             try:
                 file_bytes = await retry_async(
-                    lambda: max_client.get_file(bot_token, voice.file_id)
+                    lambda: max_client.get_file(
+                        bot_token, voice.file_id, MAX_FILE_SIZE_BYTES
+                    )
                 )
+            except MaxFileTooLarge:
+                logger.warning(
+                    "voice_message_id=%s stage=image_too_large",
+                    voice_message_id,
+                )
+                await _set_voice_status(redis, voice.max_message_id, "failed")
+                await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
+                return
             except Exception as exc:  # noqa: BLE001
                 logger.error(
-                    "voice_message_id=%s stage=image_download_failed "
-                    "error=%s",
+                    "voice_message_id=%s stage=image_download_failed error=%s",
                     voice_message_id,
                     type(exc).__name__,
                 )
-                await _set_voice_status(
-                    redis, voice.max_message_id, "failed"
-                )
-                await _send_reply(
-                    max_client, bot_token, voice.chat_id, MSG_RETRY
-                )
-                return
-            if len(file_bytes) > MAX_FILE_SIZE_BYTES:
-                logger.warning(
-                    "voice_message_id=%s image_too_large", voice_message_id
-                )
-                await _set_voice_status(
-                    redis, voice.max_message_id, "failed"
-                )
-                await _send_reply(
-                    max_client, bot_token, voice.chat_id, MSG_RETRY
-                )
+                await _set_voice_status(redis, voice.max_message_id, "failed")
+                await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
                 return
             try:
                 transcript = await retry_async(
-                    lambda: vision_provider.extract_text(
-                        file_bytes, "image/jpeg"
-                    )
+                    lambda: vision_provider.extract_text(file_bytes, "image/jpeg")
                 )
             except VisionUnavailable as exc:
                 logger.error(
@@ -216,12 +214,8 @@ async def _process_voice(
                     voice_message_id,
                     type(exc).__name__,
                 )
-                await _set_voice_status(
-                    redis, voice.max_message_id, "failed"
-                )
-                await _send_reply(
-                    max_client, bot_token, voice.chat_id, MSG_RETRY
-                )
+                await _set_voice_status(redis, voice.max_message_id, "failed")
+                await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
                 return
             except Exception as exc:  # noqa: BLE001
                 logger.error(
@@ -229,12 +223,8 @@ async def _process_voice(
                     voice_message_id,
                     type(exc).__name__,
                 )
-                await _set_voice_status(
-                    redis, voice.max_message_id, "failed"
-                )
-                await _send_reply(
-                    max_client, bot_token, voice.chat_id, MSG_RETRY
-                )
+                await _set_voice_status(redis, voice.max_message_id, "failed")
+                await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
                 return
         elif voice.message_type == "document":
             # XLS (старый формат) — осознанно не поддерживаем,
@@ -245,9 +235,7 @@ async def _process_voice(
                     "voice_message_id=%s stage=xls_unsupported",
                     voice_message_id,
                 )
-                await _set_voice_status(
-                    redis, voice.max_message_id, "failed"
-                )
+                await _set_voice_status(redis, voice.max_message_id, "failed")
                 await _send_reply(
                     max_client,
                     bot_token,
@@ -257,33 +245,26 @@ async def _process_voice(
                 return
             try:
                 file_bytes = await retry_async(
-                    lambda: max_client.get_file(bot_token, voice.file_id)
+                    lambda: max_client.get_file(
+                        bot_token, voice.file_id, MAX_DOCUMENT_SIZE_BYTES
+                    )
                 )
+            except MaxFileTooLarge:
+                logger.warning(
+                    "voice_message_id=%s stage=document_too_large",
+                    voice_message_id,
+                )
+                await _set_voice_status(redis, voice.max_message_id, "failed")
+                await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
+                return
             except Exception as exc:  # noqa: BLE001
                 logger.error(
-                    "voice_message_id=%s stage=document_download_failed "
-                    "error=%s",
+                    "voice_message_id=%s stage=document_download_failed error=%s",
                     voice_message_id,
                     type(exc).__name__,
                 )
-                await _set_voice_status(
-                    redis, voice.max_message_id, "failed"
-                )
-                await _send_reply(
-                    max_client, bot_token, voice.chat_id, MSG_RETRY
-                )
-                return
-            if len(file_bytes) > MAX_DOCUMENT_SIZE_BYTES:
-                logger.warning(
-                    "voice_message_id=%s document_too_large",
-                    voice_message_id,
-                )
-                await _set_voice_status(
-                    redis, voice.max_message_id, "failed"
-                )
-                await _send_reply(
-                    max_client, bot_token, voice.chat_id, MSG_RETRY
-                )
+                await _set_voice_status(redis, voice.max_message_id, "failed")
+                await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
                 return
             try:
                 transcript = await retry_async(
@@ -299,12 +280,8 @@ async def _process_voice(
                     voice_message_id,
                     type(exc).__name__,
                 )
-                await _set_voice_status(
-                    redis, voice.max_message_id, "failed"
-                )
-                await _send_reply(
-                    max_client, bot_token, voice.chat_id, MSG_RETRY
-                )
+                await _set_voice_status(redis, voice.max_message_id, "failed")
+                await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
                 return
             except Exception as exc:  # noqa: BLE001
                 logger.error(
@@ -312,67 +289,50 @@ async def _process_voice(
                     voice_message_id,
                     type(exc).__name__,
                 )
-                await _set_voice_status(
-                    redis, voice.max_message_id, "failed"
-                )
-                await _send_reply(
-                    max_client, bot_token, voice.chat_id, MSG_RETRY
-                )
+                await _set_voice_status(redis, voice.max_message_id, "failed")
+                await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
                 return
         else:  # voice (default) — существующий flow, не меняем
             # 1. Скачивание аудио из MAX
             try:
                 file_bytes = await retry_async(
-                    lambda: max_client.get_file(bot_token, voice.file_id)
+                    lambda: max_client.get_file(
+                        bot_token, voice.file_id, MAX_FILE_SIZE_BYTES
+                    )
                 )
+            except MaxFileTooLarge:
+                logger.warning(
+                    "voice_message_id=%s too large: >%s bytes",
+                    voice_message_id,
+                    MAX_FILE_SIZE_BYTES,
+                )
+                await _set_voice_status(redis, voice.max_message_id, "failed")
+                await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
+                return
             except Exception as exc:  # noqa: BLE001
                 logger.error(
                     "voice_message_id=%s stage=download_failed error=%s",
                     voice_message_id,
                     type(exc).__name__,
                 )
-                await _set_voice_status(
-                    redis, voice.max_message_id, "failed"
-                )
-                await _send_reply(
-                    max_client, bot_token, voice.chat_id, MSG_RETRY
-                )
+                await _set_voice_status(redis, voice.max_message_id, "failed")
+                await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
                 return
 
-            if len(file_bytes) > MAX_FILE_SIZE_BYTES:
-                logger.warning(
-                    "voice_message_id=%s too large: %s bytes",
-                    voice_message_id,
-                    len(file_bytes),
-                )
-                await _set_voice_status(
-                    redis, voice.max_message_id, "failed"
-                )
-                await _send_reply(
-                    max_client, bot_token, voice.chat_id, MSG_RETRY
-                )
-                return
-
-            # 2. STT (fallback внутри провайдера; не retryable)
-            logger.info(
-                "voice_message_id=%s stage=stt_start", voice_message_id
-            )
+            # 2. STT (fallback внутри провайдера)
+            logger.info("voice_message_id=%s stage=stt_start", voice_message_id)
             try:
-                transcript = await stt.transcribe(
-                    file_bytes, "audio/ogg"
+                transcript = await retry_async(
+                    lambda: stt.transcribe(file_bytes, "audio/ogg")
                 )
-            except STTUnavailable as exc:
+            except (STTUnavailable, STTTransientError) as exc:
                 logger.error(
                     "voice_message_id=%s stage=stt_failed error=%s",
                     voice_message_id,
                     type(exc).__name__,
                 )
-                await _set_voice_status(
-                    redis, voice.max_message_id, "failed"
-                )
-                await _send_reply(
-                    max_client, bot_token, voice.chat_id, MSG_RETRY
-                )
+                await _set_voice_status(redis, voice.max_message_id, "failed")
+                await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
                 return
             logger.info(
                 "voice_message_id=%s stage=stt_done transcript_len=%s",
@@ -417,9 +377,7 @@ async def _process_voice(
             template.name,
         )
         try:
-            extraction = await retry_async(
-                lambda: llm.extract(transcript, template)
-            )
+            extraction = await retry_async(lambda: llm.extract(transcript, template))
         except Exception as exc:  # noqa: BLE001
             logger.error(
                 "voice_message_id=%s stage=llm_failed error=%s",
@@ -429,20 +387,21 @@ async def _process_voice(
             await _set_voice_status(redis, voice.max_message_id, "failed")
             await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
             return
-        logger.info(
-            "voice_message_id=%s stage=llm_done", voice_message_id
-        )
+        logger.info("voice_message_id=%s stage=llm_done", voice_message_id)
 
         # 5. Маппинг в базовые поля Task и создание задачи
         #    (идемпотентно через UNIQUE voice_message_id)
         fields = map_to_task_fields(extraction, template.name)
+        # LLM может вернуть строку длиннее колонки: обрезаем заранее,
+        # чтобы не полагаться на ошибку драйвера (DataError не ловится
+        # как IntegrityError и ронял бы весь джоб с ретраями ARQ).
         task = Task(
             user_id=voice.user_id,
             voice_message_id=voice_message_id,
-            title=fields["title"],
+            title=_truncate(fields["title"], _MAX_TITLE_LEN),
             description=fields["description"],
             due_at=fields["due_at"],
-            assignee=fields["assignee"],
+            assignee=_truncate(fields["assignee"], _MAX_ASSIGNEE_LEN),
             template_type=template.name,
             extracted_data=extraction.model_dump(mode="json"),
             source=TaskSource.voice,
@@ -459,6 +418,17 @@ async def _process_voice(
                 voice_message_id,
             )
             return
+        except DataError:
+            # Переполнение/несогласованность данных: не ретраить (ARQ
+            # повторит весь пайплайн с STT/LLM), а ответить пользователю.
+            await session.rollback()
+            logger.error(
+                "voice_message_id=%s stage=task_data_error",
+                voice_message_id,
+            )
+            await _set_voice_status(redis, voice.max_message_id, "failed")
+            await _send_reply(max_client, bot_token, voice.chat_id, MSG_RETRY)
+            return
 
         # 6. Ответ в MAX
         reply = _build_reply(extraction, template, fields)
@@ -470,9 +440,7 @@ async def _process_voice(
         )
 
         # 7. Статус в Redis
-        await _set_voice_status(
-            redis, voice.max_message_id, "done", task_id=task.id
-        )
+        await _set_voice_status(redis, voice.max_message_id, "done", task_id=task.id)
 
         # 8. WebSocket-событие через Redis Pub/Sub (ws:events)
         try:
@@ -486,9 +454,7 @@ async def _process_voice(
                         "title": task.title,
                         "status": task.status.value,
                         "source": task.source.value,
-                        "due_at": (
-                            task.due_at.isoformat() if task.due_at else None
-                        ),
+                        "due_at": (task.due_at.isoformat() if task.due_at else None),
                         "created_at": task.created_at.isoformat(),
                         "template_type": task.template_type,
                     },
@@ -511,9 +477,7 @@ async def startup(ctx: dict[str, Any]) -> None:
     ctx["max_client"] = MaxClient(http_client=ctx["http_client"])
     ctx["llm_client"] = GigaChatClient(http_client=ctx["http_client"])
     ctx["stt_provider"] = get_stt_provider(http_client=ctx["http_client"])
-    ctx["vision_provider"] = get_vision_provider(
-        http_client=ctx["http_client"]
-    )
+    ctx["vision_provider"] = get_vision_provider(http_client=ctx["http_client"])
     ctx["document_provider"] = get_document_provider(
         vision_provider=ctx["vision_provider"],
     )
@@ -541,3 +505,9 @@ class WorkerSettings:
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
+    # Без явного max_tries ARQ повторяет джоб ~5 раз по умолчанию,
+    # каждый раз заново гоняя STT/LLM (дорого). Внутренние ретраи
+    # уже делает retry_async, поэтому уровень ARQ оставляем в 1 попытку.
+    max_tries = 1
+    # Пайплайн: скачивание + STT/Vision/Document + LLM + ответ.
+    job_timeout = 300

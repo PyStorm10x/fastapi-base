@@ -2,12 +2,13 @@
 
 ## TL;DR
 
-Секреты хранятся только в `.env` (в `.gitignore`, `chmod 600`), в
-репозиторий не попадают (в git есть `.env.example` с заглушками). `JWT_SECRET`
-— ≥32 случайных символа; `FERNET_KEY` — валидный ключ Fernet, им шифруются
-`bot_token` и `webhook_secret` в БД. Webhook защищён `X-Max-Bot-Api-Secret`
-(сравнение через `hmac.compare_digest`). HTTPS — обязателен (Traefik +
-Let's Encrypt). Секреты и транскрипты не логируются. Известные ограничения:
+Секреты хранятся только в `.env` (локально) и `deploy/.env` (production):
+оба в `.gitignore`, права `600`. В репозиторий попадает только единый шаблон
+`.env.example` с заглушками. `JWT_SECRET` — ≥32 случайных символа;
+`FERNET_KEY` — валидный ключ Fernet, им шифруются `bot_token` и
+`webhook_secret` в БД. Webhook защищён `X-Max-Bot-Api-Secret` (сравнение через
+`hmac.compare_digest`). HTTPS — обязателен (существующий Traefik + Let's
+Encrypt). Секреты и транскрипты не логируются. Известные ограничения:
 `?token=<jwt>` в WS query, `404` по несуществующему `user_id` в webhook.
 
 ## Секреты в `.env`
@@ -20,34 +21,33 @@ Let's Encrypt). Секреты и транскрипты не логируютс
 | `GIGACHAT_CREDENTIALS` | base64 `client_id:client_secret` | из личного кабинета GigaChat (Authorization data) |
 | `GIGACHAT_SCOPE` | scope GigaChat | `GIGACHAT_API_PERS` |
 | `SALUTE_API_KEY` | ключ SaluteSpeech (опционально) | из кабинета SaluteSpeech |
-| `POSTGRES_PASSWORD` | пароль Postgres в compose | надёжный пароль |
-| `ACME_EMAIL` | email для Let's Encrypt | ваш email |
+| `POSTGRES_PASSWORD` | пароль Postgres в `deploy/docker-compose.yml` | надёжный пароль |
 | `MAX_WEBHOOK_BASE_URL` | публичный HTTPS-адрес | `https://<DOMAIN>` |
 
 Что где:
 
-- `.env` — реальные значения, **не коммитится** (в `.gitignore` есть `.env`,
+- `.env` — локальные значения, **не коммитится** (в `.gitignore` есть `.env`,
   `.env/`, `env/`, `.venv/`).
-- `.env.example` — шаблон с заглушками (`change-me-in-production`,
-  `change-me-valid-fernet-key`, `change-me`) — коммитится.
+- `deploy/.env` — production-значения, **не коммитится** (в `.gitignore`).
+- `.env.example` — единый шаблон с заглушками (локальный запуск + production:
+  `DOMAIN`, `TRAEFIK_*`, `POSTGRES_*`, секреты), коммитится.
 - `.gitignore` также исключает `acme.json`, `postgres_data/`,
-  `redis_data/`, `.pytest_cache/`, `.ruff_cache/`.
-- Права: `chmod 600 .env`, `chmod 600 acme.json` (Traefik требует `600` для
-  `acme.json`).
+  `redis_data/`, `.pytest_cache/`, `.ruff_cache/`, `deploy/.env`, `sentinel/`.
+- Права: `chmod 600 .env`, `chmod 600 deploy/.env`. `acme.json` принадлежит
+  существующему Traefik и настраивается на стороне сервера.
 
 Проверка, что `.env` не попал в git:
 
 ```bash
-git check-ignore -v .env
-git ls-files | grep -E '^\.env$'   # не должно ничего вывести
+git check-ignore -v .env deploy/.env
+git ls-files | grep -E '(^|/)\.env$'   # не должно ничего вывести
 ```
 
 ## Валидация `FERNET_KEY` при старте
 
-`config.py:37–48`: `@field_validator("fernet_key")` пытается создать
+`config.py`: `@field_validator("fernet_key")` пытается создать
 `Fernet(value.encode())`; при ошибке приложение не стартует с подсказкой, как
-сгенерировать ключ. Это защищает от запуска с `change-me-valid-fernet-key` из
-примера.
+сгенерировать ключ. Это защищает от запуска с невалидным ключом.
 
 ## Шифрование токенов в БД
 
@@ -57,12 +57,12 @@ git ls-files | grep -E '^\.env$'   # не должно ничего вывест
 - `settings_app/services.py::save_bot_settings` сохраняет
   `bot_token_encrypted` и `webhook_secret_encrypted`.
 - API не возвращает секреты: `GET /settings/max` отдаёт только `max_bot_id`,
-  `is_active`, `has_token` (`settings_app/router.py:39–43`).
+  `is_active`, `has_token` (`settings_app/router.py`).
 - См. [ADR-0007](../adr/0007-fernet-encryption.md).
 
 ## Webhook: `X-Max-Bot-Api-Secret`
 
-`max_integration/webhook.py::verify_max_secret` (строки 25–56):
+`max_integration/webhook.py::verify_max_secret`:
 
 1. нет бота → 404; бот неактивен → 403;
 2. нет заголовка `X-Max-Bot-Api-Secret` → 403 `Missing secret`;
@@ -74,12 +74,14 @@ git ls-files | grep -E '^\.env$'   # не должно ничего вывест
 ## HTTPS
 
 - MAX требует публичный HTTPS-эндпоинт для webhook (README «Ограничения»).
-- TLS терминируется Traefik (`traefik:v3.5`): `entrypoints.websecure`,
-  `certificatesresolvers.letsencrypt.acme.tlschallenge=true`, редирект
-  `web` → `websecure` (`docker-compose.yml:75–84`).
-- Сертификаты — в `acme.json` (права `600` на Linux).
-- Проверка: `curl -k https://<DOMAIN>/health`, `docker compose logs traefik |
-  grep -i "certificate obtained"`.
+- TLS терминируется существующим Traefik на сервере: наш `api` подключён к
+  внешней сети `${TRAEFIK_NETWORK:-web}` и размечен метками
+  `traefik.http.routers.voice-task.*` в `deploy/docker-compose.yml`
+  (`entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}`,
+  `certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}`).
+- Сертификаты хранит существующий Traefik (`acme.json` на стороне сервера).
+- Проверка: `curl -fsS https://<DOMAIN>/health`,
+  `docker logs <traefik-container> 2>&1 | grep -i "certificate obtained"`.
 
 ## Что НЕ логируется
 
@@ -89,7 +91,7 @@ git ls-files | grep -E '^\.env$'   # не должно ничего вывест
 - в логах только `type(exc).__name__`, `stage`, `voice_message_id`, `task_id`,
   `request_id`.
 
-Проверяется тестом `test_secrets_not_logged` (`tests/test_stt_llm.py:232`):
+Проверяется тестом `test_secrets_not_logged` (`tests/test_stt_llm.py`):
 после `process_voice` в логах нет `bot-token`, `hook-secret` и
 `STUB_TRANSCRIPT`.
 
@@ -98,9 +100,10 @@ git ls-files | grep -E '^\.env$'   # не должно ничего вывест
 ### Компрометация `JWT_SECRET`
 
 - Все выпущенные JWT станут невалидными сразу после смены секрета.
-- Действия: сгенерировать новый `JWT_SECRET`, обновить `.env`, перезапустить
-  `api` и `arq-worker` (`docker compose up -d --force-recreate api arq-worker`
-  или `restart`). Пользователи заново логинятся через `/auth/login`.
+- Действия: сгенерировать новый `JWT_SECRET`, обновить `.env` (или
+  `deploy/.env` на сервере), перезапустить `api` и `arq-worker`:
+  `docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --force-recreate api arq-worker`.
+  Пользователи заново логинятся через `/auth/login`.
 - Отзыва токенов «по одному» нет (нет blacklist) — смена секрета
   инвалидирует все.
 
@@ -110,10 +113,9 @@ git ls-files | grep -E '^\.env$'   # не должно ничего вывест
   расшифровать новым ключом.
 - Действия:
   1. Зафиксировать, что ключ скомпрометирован, и сгенерировать новый.
-  2. Нужна перешифровка всех `max_bots`. В коде готового скрипта перешифровки
-     нет — > TODO: уточнить у автора, как перешифровывать при ротации
-     (вариант: расшифровать старым ключом и зашифровать новым в разовой
-     операции; `MultiFernet` позволил бы читать старым и писать новым без
+  2. Нужна перешифровка всех `max_bots`. Готового скрипта перешифровки в коде
+     нет; вариант — расшифровать старым ключом и зашифровать новым в разовой
+     операции (`MultiFernet` позволил бы читать старым и писать новым без
      изменения схемы).
   3. Практический путь для MVP: попросить пользователей заново ввести
      `bot_token`/`webhook_secret` через `PUT /settings/max` (запись
@@ -124,8 +126,9 @@ git ls-files | grep -E '^\.env$'   # не должно ничего вывест
 
 ### Компрометация `GIGACHAT_CREDENTIALS` / `SALUTE_API_KEY`
 
-- Перевыпустить ключ в личном кабинете провайдера, обновить `.env`,
-  перезапустить `arq-worker` (и `api`, т.к. `settings` читается в обоих).
+- Перевыпустить ключ в личном кабинете провайдера, обновить `.env` (или
+  `deploy/.env` на сервере), перезапустить `arq-worker` (и `api`, т.к.
+  `settings` читается в обоих).
 
 ## Ограничения (осознанные trade-offs из README)
 
@@ -136,7 +139,7 @@ git ls-files | grep -E '^\.env$'   # не должно ничего вывест
 - **Webhook: `404` при несуществующем `user_id`** — раскрывает, существует ли
   пользователь с таким id. Осознанный trade-off для MVP; альтернатива
   (поиск бота по секрету) сложнее и медленнее.
-- **Портал хранит JWT в `localStorage`** (`templates/tasks.html:20`) — уязвимо
+- **Портал хранит JWT в `localStorage`** (`templates/tasks.html`) — уязвимо
   к XSS; текущий UI минимальный, внешних скриптов (кроме HTMX с CDN) нет.
 - **Нет отзыва JWT до истечения** — токен живёт `JWT_EXPIRE_MINUTES`.
 

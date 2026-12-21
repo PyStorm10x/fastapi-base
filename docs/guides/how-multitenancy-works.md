@@ -36,12 +36,14 @@ UNIQUE). `user_id` берётся из JWT в REST-запросах (`get_curren
 ```python
 async def get_current_user(token, session) -> User:
     payload = decode_token(token)
-    if payload is None: raise _credentials_exception
+    if payload is None:
+        raise _credentials_exception
     subject = payload.get("sub")
     ...
     user_id = int(subject)
     user = await repository.get_by_id(session, user_id)
-    if user is None: raise _credentials_exception
+    if user is None:
+        raise _credentials_exception
     return user
 ```
 

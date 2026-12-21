@@ -48,15 +48,9 @@ def test_registry_contains_five_templates():
 
 def test_get_template_returns_expected_models():
     assert get_template("task").model_class is TaskExtraction
-    assert (
-        get_template("crm_activity").model_class is CrmActivityExtraction
-    )
-    assert (
-        get_template("field_report").model_class is FieldReportExtraction
-    )
-    assert (
-        get_template("shift_handover").model_class is ShiftHandoverExtraction
-    )
+    assert get_template("crm_activity").model_class is CrmActivityExtraction
+    assert get_template("field_report").model_class is FieldReportExtraction
+    assert get_template("shift_handover").model_class is ShiftHandoverExtraction
     assert get_template("finance").model_class is FinanceExtraction
     assert get_template("finance").title_ru == "Финансы"
 
@@ -98,9 +92,7 @@ def test_extra_field_forbidden(name: str):
 @pytest.mark.parametrize("name", sorted(EXPECTED_TEMPLATES))
 def test_minimal_payload_valid(name: str):
     template = get_template(name)
-    instance = template.model_class.model_validate(
-        MINIMAL_VALID_PAYLOADS[name]
-    )
+    instance = template.model_class.model_validate(MINIMAL_VALID_PAYLOADS[name])
     assert isinstance(instance, template.model_class)
 
 
@@ -140,9 +132,7 @@ def test_nested_models_accept_valid_payload():
                     "payment_method": "cash",
                 }
             ],
-            "incidents": [
-                {"description": "Инцидент", "priority": "high"}
-            ],
+            "incidents": [{"description": "Инцидент", "priority": "high"}],
         }
     )
     assert report.expenses[0].amount == 100.5
@@ -162,9 +152,7 @@ def test_extra_field_forbidden_in_nested_models():
         FieldReportExtraction.model_validate(
             {
                 "report_type": ["expense"],
-                "expenses": [
-                    {"amount": 1, "currency": "RUB", "extra": "x"}
-                ],
+                "expenses": [{"amount": 1, "currency": "RUB", "extra": "x"}],
                 "incidents": [],
             }
         )
@@ -198,9 +186,7 @@ async def test_task_and_user_model_defaults(db_engine):
 def test_mapping_task():
     from services.extraction_mapping import map_to_task_fields
 
-    extraction = TaskExtraction(
-        title="Задача", description="d", assignee="Иван"
-    )
+    extraction = TaskExtraction(title="Задача", description="d", assignee="Иван")
     fields = map_to_task_fields(extraction, "task")
     assert fields == {
         "title": "Задача",
@@ -224,9 +210,7 @@ def test_mapping_crm_activity_and_fallback_title():
     assert fields["assignee"] == "Петров"
     assert fields["description"] == "notes"
 
-    empty_action = CrmActivityExtraction(
-        company_name="ООО Ромашка", next_action="   "
-    )
+    empty_action = CrmActivityExtraction(company_name="ООО Ромашка", next_action="   ")
     fallback = map_to_task_fields(empty_action, "crm_activity")
     assert fallback["title"] == "CRM: ООО Ромашка"
 
@@ -299,9 +283,7 @@ def test_finance_schema_contains_items_and_raw_notes():
 
 def test_finance_extra_field_forbidden_in_root_and_item():
     with pytest.raises(ValidationError):
-        FinanceExtraction.model_validate(
-            {"items": [], "unexpected_field": "x"}
-        )
+        FinanceExtraction.model_validate({"items": [], "unexpected_field": "x"})
     with pytest.raises(ValidationError):
         FinanceExtraction.model_validate(
             {
@@ -392,14 +374,9 @@ def test_mapping_finance_multiple_items_and_empty_fallback():
     assert "Доход: 50000 RUB" in fields["description"]
 
     five = FinanceExtraction(
-        items=[
-            FinanceItem(entry_type="expense", amount=1.0)
-            for _ in range(5)
-        ]
+        items=[FinanceItem(entry_type="expense", amount=1.0) for _ in range(5)]
     )
-    assert map_to_task_fields(five, "finance")["title"] == (
-        "Финансы: 5 операций"
-    )
+    assert map_to_task_fields(five, "finance")["title"] == ("Финансы: 5 операций")
 
     empty = FinanceExtraction(items=[], raw_notes="пока нет операций")
     empty_fields = map_to_task_fields(empty, "finance")
@@ -537,9 +514,7 @@ async def test_process_voice_template_switch(db_engine):
     await worker.process_voice(ctx, 2)
 
     async with factory() as session:
-        tasks = (
-            await session.scalars(select(Task).order_by(Task.id))
-        ).all()
+        tasks = (await session.scalars(select(Task).order_by(Task.id))).all()
         assert [t.template_type for t in tasks] == [
             "task",
             "crm_activity",
@@ -571,9 +546,7 @@ async def test_voice_message_defaults_message_type_and_allows_text(db_engine):
         user = User(email="vm@example.com", hashed_password="x")
         session.add(user)
         await session.flush()
-        voice = VoiceMessage(
-            user_id=user.id, max_message_id="msg-defaults"
-        )
+        voice = VoiceMessage(user_id=user.id, max_message_id="msg-defaults")
         text_message = VoiceMessage(
             user_id=user.id,
             max_message_id="msg-text",

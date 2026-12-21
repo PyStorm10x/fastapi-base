@@ -19,6 +19,8 @@ jobs:
       - name: Ruff
         run: ruff check . --exclude migrations
       - name: Pytest (SQLite)
+        env:
+          JWT_SECRET: ci-only-jwt-secret-not-used-in-production
         run: pytest tests -q
 
   test-postgres:
@@ -49,6 +51,7 @@ jobs:
     env:
       TEST_DB_URL: postgresql+asyncpg://app:app@localhost:5432/app_test
       REDIS_URL: redis://localhost:6379/0
+      JWT_SECRET: ci-only-jwt-secret-not-used-in-production
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -59,3 +62,130 @@ jobs:
         run: pip install -r requirements.txt
       - name: Pytest (PostgreSQL)
         run: pytest tests -q
+
+  docker-build:
+    name: Build image
+    needs: [test-sqlite, test-postgres]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      # `load: true` exports the image into the local docker daemon so the
+      # smoke-test below can run it (buildx keeps results in cache otherwise).
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          push: false
+          load: true
+          tags: voice-task:ci
+          cache-from: type=gha,scope=voice-task
+          cache-to: type=gha,scope=voice-task,mode=max
+
+      # Smoke-test the built image: importing the app fails fast on a missing
+      # dependency or a broken package layout.
+      - name: Verify image imports
+        run: |
+          docker run --rm \
+            -e JWT_SECRET=ci-only-jwt-secret-not-used-in-production \
+            -e FERNET_KEY=mmnEInoYHxqDFkM2Nqo8rDy-gYsqTvuMIEIDlWuNkxE= \
+            --entrypoint python voice-task:ci \
+            -c "import main; print('ok')"
+
+  publish:
+    name: Push image to Docker Hub
+    needs: [docker-build]
+    # Never publish from pull_request runs: only pushes to main.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      # Two tags on purpose: `latest` for convenient pulls, the commit SHA for
+      # exact traceability (deploy always knows which code is inside).
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          push: true
+          tags: |
+            ${{ secrets.DOCKER_USERNAME }}/voice-task:latest
+            ${{ secrets.DOCKER_USERNAME }}/voice-task:${{ github.sha }}
+          cache-from: type=gha,scope=voice-task
+          cache-to: type=gha,scope=voice-task,mode=max
+
+  deploy:
+    name: Deploy to server
+    needs: [publish]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Executing remote ssh commands to deploy
+        uses: appleboy/ssh-action@master
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.USER }}
+          key: ${{ secrets.SSH_KEY }}
+          script: |
+            cd /opt/voice-task
+            git pull --ff-only
+            sudo docker compose -f deploy/docker-compose.yml --env-file deploy/.env pull
+            sudo docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --no-build
+            sudo docker compose -f deploy/docker-compose.yml --env-file deploy/.env ps
+            sudo docker inspect voice-task-api --format '{{.Config.Image}}'
+
+  notify:
+    name: Telegram notification
+    needs: [deploy]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pick deploy message
+        id: msg
+        run: |
+          PHRASES=(
+            "🎙 Голос → задача: свежий билд уже на сервере."
+            "🚀 Деплой прошёл гладко, задачи создаются, портал отвечает."
+            "📦 Образы в Docker Hub, контейнеры подняты, всё на позициях."
+            "✅ Прод обновлён — можно диктовать задачи в MAX."
+          )
+          echo "text=${PHRASES[$((RANDOM % ${#PHRASES[@]}))]}" >> "$GITHUB_OUTPUT"
+
+      - name: Send message
+        uses: appleboy/telegram-action@master
+        with:
+          to: ${{ secrets.TELEGRAM_TO }}
+          token: ${{ secrets.TELEGRAM_TOKEN }}
+          format: markdown
+          message: |
+            ${{ steps.msg.outputs.text }}
+
+            📦 Коммит: `${{ github.sha }}`
+            💬 *${{ github.event.head_commit.message }}*
+            🔗 [Лог деплоя](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
+
+  notify-failure:
+    name: Telegram notification (failure)
+    needs: [test-sqlite, test-postgres, docker-build, publish, deploy]
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send message
+        uses: appleboy/telegram-action@master
+        with:
+          to: ${{ secrets.TELEGRAM_TO }}
+          token: ${{ secrets.TELEGRAM_TOKEN }}
+          message: |
+            🚨 Деплой «Голос → задача» упал!
+            Коммит: ${{ github.sha }}
+            🔗 Разберись тут: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}

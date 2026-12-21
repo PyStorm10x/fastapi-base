@@ -16,3 +16,11 @@ acme.json
 postgres_data
 redis_data
 .github
+# Не тащим в образ production-конфиги, пример, тесты, документацию и env-файлы
+deploy
+sentinel
+tests
+docs
+*.md
+**/.env
+**/.env.example

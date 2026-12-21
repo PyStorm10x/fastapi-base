@@ -5,6 +5,7 @@ Revises: c3a8e2f1b6d0
 Create Date: 2026-12-18 00:05:00.000000
 
 """
+
 from typing import Sequence, Union
 
 from alembic import op
@@ -36,10 +37,15 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"]),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("user_id"),
     )
+    # Модель объявляет user_id как unique=True, index=True — это ОДИН
+    # уникальный индекс ix_max_bots_user_id. Отдельный безымянный
+    # UniqueConstraint здесь давал второй дублирующий индекс
+    # (max_bots_user_id_key) и расхождение с метаданными в alembic check.
+    op.create_index("ix_max_bots_user_id", "max_bots", ["user_id"], unique=True)
 
 
 def downgrade() -> None:
     """Downgrade schema."""
+    op.drop_index("ix_max_bots_user_id", table_name="max_bots")
     op.drop_table("max_bots")
