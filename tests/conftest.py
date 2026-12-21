@@ -1,8 +1,10 @@
 import os
 
-# JWT_SECRET задаётся до импорта config: валидатор отклоняет дефолтный
-# секрет, а settings создаётся на этапе импорта модуля.
+# JWT_SECRET и FERNET_KEY задаются до импорта config: валидаторы
+# отклоняют дефолтный/пустой ключ, а settings создаётся на этапе импорта
+# модуля. Значения тестовые и в production не используются.
 os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-not-used-in-production")
+os.environ.setdefault("FERNET_KEY", "mmnEInoYHxqDFkM2Nqo8rDy-gYsqTvuMIEIDlWuNkxE=")
 
 import pytest
 from cryptography.fernet import Fernet

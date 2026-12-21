@@ -194,7 +194,9 @@ async def test_global_webhook_requires_secret(client, fake_max, global_bot):
     assert fake_max.messages == []
 
 
-async def test_global_webhook_404_when_not_configured(client, fake_max):
+async def test_global_webhook_404_when_not_configured(client, fake_max, monkeypatch):
+    monkeypatch.setattr(settings, "max_bot_token", "")
+    monkeypatch.setattr(settings, "max_webhook_secret", "")
     response = await client.post(
         "/webhooks/max", json=_bot_started(), headers=_headers("any")
     )
