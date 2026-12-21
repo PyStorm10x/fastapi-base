@@ -431,27 +431,35 @@ async def setup_global_bot(max_client: MaxClient) -> None:
     if not settings.max_bot_token:
         logger.info("MAX_BOT_TOKEN не задан: общий бот выключен")
         return
-    if settings.max_webhook_secret:
+    if not settings.max_webhook_secret:
+        logger.warning(
+            "MAX_WEBHOOK_SECRET не задан: webhook общего бота не "
+            "зарегистрирован, бот не будет получать сообщения"
+        )
+    else:
         base = settings.max_webhook_base_url.rstrip("/")
         if "your-domain.example" in base:
             logger.warning(
                 "MAX_WEBHOOK_BASE_URL не настроен: webhook общего бота "
-                "не зарегистрирован"
+                "не зарегистрирован (сейчас %s)",
+                base,
             )
         else:
+            webhook_url = f"{base}/webhooks/max"
             try:
                 await max_client.set_webhook(
                     settings.max_bot_token,
-                    f"{base}/webhooks/max",
+                    webhook_url,
                     settings.max_webhook_secret,
                     update_types=GLOBAL_WEBHOOK_UPDATE_TYPES,
                 )
+                logger.info("Webhook общего бота зарегистрирован: %s", webhook_url)
             except MaxAPIError as exc:
                 logger.warning(
-                    "Не удалось зарегистрировать webhook общего бота: %s",
-                    type(exc).__name__,
+                    "Не удалось зарегистрировать webhook общего бота: %s", exc
                 )
     try:
         await max_client.set_commands(settings.max_bot_token, BOT_COMMANDS)
+        logger.info("Меню команд общего бота установлено")
     except MaxAPIError as exc:
-        logger.warning("Не удалось установить меню команд бота: %s", type(exc).__name__)
+        logger.warning("Не удалось установить меню команд бота: %s", exc)

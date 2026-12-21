@@ -285,6 +285,12 @@ async def test_portal_enter_page_served(client, fake_max):
     assert "/auth/portal-link" in response.text
 
 
+async def test_root_redirects_to_login(client, fake_max):
+    response = await client.get("/", follow_redirects=False)
+    assert response.status_code in (302, 307)
+    assert response.headers["location"] == "/login"
+
+
 async def test_delete_account_requires_confirmation_and_removes_data(
     client, fake_max, global_bot, db_engine
 ):

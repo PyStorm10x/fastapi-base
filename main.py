@@ -59,7 +59,7 @@ async def lifespan(app: FastAPI):
     try:
         await setup_global_bot(MaxClient(http_client=app.state.http_client))
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Global MAX bot setup failed: %s", type(exc).__name__)
+        logger.warning("Global MAX bot setup failed: %s", exc)
     app.state.redis = _create_redis()
     app.state.ws_subscriber_task = asyncio.create_task(
         subscriber_loop(app.state.redis, _ws_event_handler, WS_CHANNEL)
