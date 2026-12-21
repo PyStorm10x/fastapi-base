@@ -15,6 +15,9 @@ class User(Base):
     # случаях.
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Имя из профиля MAX (first_name + last_name) — показывается в портале
+    # вместо внутреннего ID пользователя.
+    display_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Привязка к пользователю MAX (один MAX-пользователь = один аккаунт).
     max_user_id: Mapped[str | None] = mapped_column(
         String(64), unique=True, nullable=True, index=True

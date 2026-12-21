@@ -37,9 +37,14 @@
 {
   "id": 1,
   "email": "master@example.com",
+  "display_name": null,
   "created_at": "2026-12-18T10:00:00Z"
 }
 ```
+
+`display_name` заполняется из профиля MAX (`first_name` + `last_name`) при
+создании аккаунта через общего бота; для email-регистрации — `null`. Портал
+показывает имя пользователя вместо внутреннего ID.
 
 **Ошибки:**
 
@@ -165,6 +170,7 @@ curl -X POST http://localhost:8000/auth/portal-link \
 {
   "id": 1,
   "email": "master@example.com",
+  "display_name": "Станислав Иванов",
   "created_at": "2026-12-18T10:00:00Z"
 }
 ```

@@ -83,3 +83,9 @@ async def update(session: AsyncSession, task: Task, values: dict) -> Task:
     await session.commit()
     await session.refresh(task)
     return task
+
+
+async def delete(session: AsyncSession, task: Task) -> None:
+    """Физическое удаление задачи (без архива)."""
+    await session.delete(task)
+    await session.commit()

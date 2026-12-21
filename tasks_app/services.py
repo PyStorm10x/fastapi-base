@@ -2,7 +2,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tasks_app import repository
-from tasks_app.models import Task, TaskStatus
+from tasks_app.models import Task
 from tasks_app.schemas import TaskCreate, TaskUpdate
 
 # Поля tasks.title / tasks.status — NOT NULL в БД. Явный null в PATCH
@@ -36,5 +36,5 @@ async def update_task(session: AsyncSession, task: Task, payload: TaskUpdate) ->
     return await repository.update(session, task, values)
 
 
-async def soft_delete_task(session: AsyncSession, task: Task) -> Task:
-    return await repository.update(session, task, {"status": TaskStatus.cancelled})
+async def delete_task(session: AsyncSession, task: Task) -> None:
+    await repository.delete(session, task)

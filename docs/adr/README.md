@@ -24,7 +24,7 @@ ADR (Architecture Decision Record) фиксирует одно принятое 
 | [0012](0012-structured-json-logging.md) | Structured JSON logging + `request_id` | Accepted | 2026-12-17 | JSON-логи с `request_id` из `ContextVar` через middleware |
 | [0013](0013-503-on-arq-pool-none.md) | 503 при `arq_pool=None` | Accepted | 2026-12-17 | Webhook отвечает 503, а не теряет событие молча, если Redis недоступен |
 | [0014](0014-gigachat-json-schema.md) | GigaChat JSON-schema `response_format` | Accepted | 2026-12-17 | Модель возвращает задачу по схеме, `temperature=0`, retry на невалидный JSON |
-| [0015](0015-soft-delete-tasks.md) | Soft-delete для задач | Accepted | 2026-12-17 | `DELETE /tasks/{id}` переводит задачу в статус `cancelled` |
+| [0015](0015-soft-delete-tasks.md) | Физическое удаление задач (пересмотр soft-delete) | Accepted | 2026-12-21 | `DELETE /tasks/{id}` удаляет задачу физически, WS-событие `task_deleted` |
 | [0016](0016-extraction-templates.md) | Шаблоны извлечения (extraction templates) | Accepted | 2026-12-18 | Гибрид `Task` + JSON payload + `template_type` + реестр из 4 Pydantic-схем |
 | [0017](0017-multi-media-input.md) | Мультимедийный вход — voice, text, image, document | Accepted | 2026-12-19 | `message_type` в `voice_messages`, `VisionProvider`, ветвление воркера по типу входа |
 | [0018](0018-finance-extraction.md) | Шаблон извлечения «финансы» | Accepted | 2026-12-19 | `FinanceExtraction(items)` — доходы и расходы одной записью `Task`, таблица в портале |

@@ -10,7 +10,8 @@
   `message_callback`) и меню команд `PATCH /me/commands`. Пользователь
   пишет `/start` — создаётся аккаунт портала, привязанный к MAX `user_id`;
   бот присылает логин, пароль и кнопку-ссылку на `/portal/enter`, которая
-  сразу входит в аккаунт. `/delete` удаляет аккаунт и все данные.
+  сразу входит в аккаунт. `/delete` удаляет аккаунт и все данные,
+  `/stimul` («Дать пинка») присылает мотивационный разбор задач и финансов.
 - **Свой бот у пользователя** — пользователь портала вводит `bot_token` и
   `webhook_secret` своего бота; бэкенд проверяет токен через `getMe`,
   регистрирует webhook у MAX (`POST /subscriptions`) и сохраняет секреты
@@ -30,13 +31,16 @@
 ### Жизненный цикл аккаунта
 
 1. `bot_started` (нажатие «Начать» / deep-link) или `/start` →
-   `accounts.ensure_account(session, max_user_id, chat_id)`:
+   `accounts.ensure_account(session, max_user_id, chat_id, display_name)`:
+   - `display_name` берётся из профиля MAX (`accounts.display_name_from_max`:
+     `first_name` + `last_name`, fallback `name`/`username`, обрезка до 255);
    - если `users.max_user_id` уже есть — возвращается существующий аккаунт
-     (пароль не показывается повторно);
+     (пароль не показывается повторно), при необходимости обновляются
+     `max_chat_id` и `display_name` (`touch_chat_id`);
    - иначе создаётся `User(email="max<user_id>", hashed_password=bcrypt(...),
-     max_user_id=..., max_chat_id=...)`, пароль — 12 случайных символов без
-     похожих (`l/I/1`, `o/O/0`). Гонка двух `/start` ловится через
-     `IntegrityError` → повторный SELECT.
+     max_user_id=..., max_chat_id=..., display_name=...)`, пароль — 12
+     случайных символов без похожих (`l/I/1`, `o/O/0`). Гонка двух `/start`
+     ловится через `IntegrityError` → повторный SELECT.
 2. Бот отвечает текстом с логином и паролем (пароль — только при создании)
    и inline-кнопкой `{"type": "link", "text": "Открыть портал", "url":
    "https://<домен>/portal/enter?token=..."}`.
@@ -46,16 +50,20 @@
    `/portal/enter` отправляет токен на `POST /auth/portal-link`, получает
    обычный `access_token` и переходит на `/portal`.
 4. Команды: `/start`, `/portal`, `/account`, `/reset_password`, `/delete`,
-   `/help`. `/reset_password` генерирует новый пароль (старый bcrypt-хеш
-   перезаписывается), `/delete` спрашивает подтверждение inline-кнопками
-   `delete_confirm` / `delete_cancel`.
-   К каждому сообщению бота (включая ответы воркера на голосовые/текст)
-  прикрепляется полное меню `main_menu()`: «Открыть портал», «Аккаунт»,
-  «Сбросить пароль», «Удалить аккаунт», «Помощь». В MAX нет постоянной
-  reply-клавиатуры — inline-кнопки живут только под сообщением, поэтому
-  меню показывается в ответ на `/start`; остальные ответы бота (включая
-  ответы воркера) идут без кнопок, чтобы чат не превращался в ленту меню.
-  У `/portal` и `/account` — одна кнопка-ссылка «Открыть портал».
+   `/stimul`, `/help`. `/reset_password` генерирует новый пароль (старый
+   bcrypt-хеш перезаписывается), `/delete` спрашивает подтверждение
+   inline-кнопками `delete_confirm` / `delete_cancel`. `/stimul` (и callback
+   `stimul`) вызывает `_send_stimul`: `collect_user_stats` +
+   `build_stimul_text` из `services/motivation.py` (без LLM) и отправляет
+   текст без кнопок.
+   Полное меню `main_menu()` — «Открыть портал», «Аккаунт», «Сбросить
+   пароль», «Удалить аккаунт», «Дать пинка», «Помощь» — прикрепляется
+   только к ответу на `/start` / `bot_started`: в MAX нет постоянной
+   reply-клавиатуры, inline-кнопки живут только под сообщением, поэтому
+   остальные ответы бота (включая ответы воркера) идут без кнопок, чтобы чат
+   не превращался в ленту меню. У `/portal` и `/account` — одна
+   кнопка-ссылка «Открыть портал». Меню команд «/» обновляется через
+   `PATCH /me/commands` (`BOT_COMMANDS` включает `stimul`).
 5. Подтверждение удаления (`delete_confirm`) → `accounts.delete_account`:
    удаляются `tasks`, `voice_messages`, `max_bots` и сам `User` (порядок
    важен из-за FK `tasks.voice_message_id → voice_messages.id`).
@@ -75,7 +83,7 @@
 - `message_callback`: на нажатие отвечает `POST /answers?callback_id=...`
   (`notification="Готово"`), затем выполняет действие (`delete`,
   `delete_confirm`, `delete_cancel`, `account`, `portal`,
-  `reset_password`).
+  `reset_password`, `stimul`, `help`).
 - Ошибки отправки в MAX логируются (`stage=send_error`) и не роняют webhook,
   чтобы MAX не ретраил и не дублировал события.
 
@@ -220,8 +228,11 @@ MAX повторил доставку (см. [ADR-0013](../adr/0013-503-on-arq-p
 
 ### Шаг 4: ответы пользователю в MAX
 
-В воркере (`worker.py:44–53`, `200–206`):
-- успех: `Задача создана: {title}, срок: {due_at или "не указан"}`;
+В воркере (`worker.py::_build_reply`):
+- успех: `Задача создана: {title}, срок: {дата или "не указан"}`, где дата
+  форматируется человекочитаемо: `11.12.2026 в 00:00`
+  (`_format_due`, `%d.%m.%Y в %H:%M`); для CRM-активности с
+  `next_action_date` добавляется `, срок: {дата}`;
 - `title == NOT_RECOGNIZED_TITLE`: `MSG_NOT_RECOGNIZED` =
   «Не смог распознать задачу, попробуйте переформулировать»;
 - ошибка скачивания/размера/STT/LLM: `MSG_RETRY` = «Не смог обработать
@@ -303,7 +314,9 @@ reply` и ответ не отправляется.
   текст игнорировался (`reason=no_voice`). См. [ADR-0017](../adr/0017-multi-media-input.md),
   [how-media-and-finance-work.md](how-media-and-finance-work.md).
 - **Новое поле из MAX** (например, имя отправителя): добавить колонку в
-  `voice_messages` (Alembic-миграция) и заполнять в `webhook.py`.
+  `voice_messages` (Alembic-миграция) и заполнять в `webhook.py`. Пример уже
+  реализован для имени пользователя: `users.display_name` заполняется в
+  `max_integration/accounts.py` из `sender` / `callback.user` / `user`.
 
 ## Связанные документы
 

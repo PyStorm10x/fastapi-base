@@ -115,7 +115,7 @@ MAX, статус в Redis, `ws:events`) не меняется. Подробно
 |---|---|---|---|
 | FastAPI-приложение | Точка входа HTTP/WS, lifespan, middleware `request_id`, `/health` | `main.py` | [ADR-0001](adr/0001-fastapi-as-core.md), [ADR-0012](adr/0012-structured-json-logging.md) |
 | Аутентификация | Регистрация, логин, JWT, `get_current_user` | `users_app/`, `auth.py` | — |
-| Задачи | CRUD `/tasks`, фильтрация по `user_id`, soft-delete | `tasks_app/router.py`, `services.py`, `repository.py`, `models.py`, `schemas.py`, `dependencies.py` | [ADR-0002](adr/0002-sqlalchemy-2-async.md), [ADR-0015](adr/0015-soft-delete-tasks.md) |
+| Задачи | CRUD `/tasks`, фильтрация по `user_id`, физическое удаление, `GET /tasks/stimul` | `tasks_app/router.py`, `services.py`, `repository.py`, `models.py`, `schemas.py`, `dependencies.py`, `services/motivation.py` | [ADR-0002](adr/0002-sqlalchemy-2-async.md), [ADR-0015](adr/0015-soft-delete-tasks.md) |
 | Настройки MAX-бота | `GET/PUT /settings/max`, шифрование токенов, регистрация webhook у MAX | `settings_app/` | [ADR-0005](adr/0005-multitenancy-one-bot-per-user.md), [ADR-0007](adr/0007-fernet-encryption.md) |
 | Webhook MAX | Приём update (voice/text/image/document), проверка секрета, запись `voice_messages`, постановка в ARQ | `max_integration/webhook.py` | [ADR-0008](adr/0008-idempotency-voice-message-id.md), [ADR-0013](adr/0013-503-on-arq-pool-none.md), [ADR-0017](adr/0017-multi-media-input.md) |
 | MaxClient | HTTP-клиент MAX Bot API (`get_me`, `set_webhook`, `send_message`, `get_file`) | `max_integration/client.py` | [guides/how-max-bot-works.md](guides/how-max-bot-works.md) |

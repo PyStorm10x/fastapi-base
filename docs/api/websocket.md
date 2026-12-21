@@ -62,9 +62,13 @@
 
 ### `task_updated`
 
-Публикуется из `PATCH /tasks/{task_id}` и `DELETE /tasks/{task_id}`
-(`tasks_app/router.py:75–79`, `91–95`); `data` = полный `TaskRead`
-(`model_dump(mode="json")`). При `DELETE` в `status` будет `"cancelled"`.
+Публикуется из `PATCH /tasks/{task_id}`; `data` = полный `TaskRead`
+(`model_dump(mode="json")`).
+
+### `task_deleted`
+
+Публикуется из `DELETE /tasks/{task_id}`; `data` = `{"id": <task_id>}`.
+Задача удалена физически, в архиве не остаётся.
 
 ### `voice_status`
 
@@ -100,7 +104,7 @@ const ws = new WebSocket(`${proto}//${location.host}/ws/tasks?token=${encodeURIC
 
 ws.onmessage = (e) => {
   const msg = JSON.parse(e.data);
-  if (msg.event === "task_created" || msg.event === "task_updated") {
+  if (["task_created", "task_updated", "task_deleted"].includes(msg.event)) {
     // перезагрузить данные портала (в portal.js — debounce + loadAll)
     scheduleReload();
   }

@@ -25,6 +25,7 @@ from max_integration.client import (
     get_max_client,
 )
 from max_integration.webhook import handle_message_created
+from services.motivation import build_stimul_text, collect_user_stats
 from users_app import repository
 from users_app.models import User
 
@@ -38,6 +39,7 @@ BOT_COMMANDS = [
     {"name": "start", "description": "Создать аккаунт и открыть портал"},
     {"name": "portal", "description": "Перейти на портал"},
     {"name": "account", "description": "Мой логин и вход"},
+    {"name": "stimul", "description": "Дать пинка: разбор задач и финансов"},
     {"name": "reset_password", "description": "Сбросить пароль"},
     {"name": "delete", "description": "Удалить аккаунт"},
     {"name": "help", "description": "Что умеет бот"},
@@ -49,6 +51,7 @@ HELP_TEXT = (
     "на портале.\n"
     "• /portal — открыть портал (вход по ссылке, без пароля).\n"
     "• /account — логин и ссылка для входа.\n"
+    "• /stimul — дать пинка: разбор задач и финансов.\n"
     "• /reset_password — новый пароль.\n"
     "• /delete — удалить аккаунт и все данные."
 )
@@ -101,7 +104,10 @@ def main_menu(portal_url: str | None = None) -> list[list[dict]]:
                 "payload": "delete",
             },
         ],
-        [{"type": "callback", "text": "Помощь", "payload": "help"}],
+        [
+            {"type": "callback", "text": "Дать пинка", "payload": "stimul"},
+            {"type": "callback", "text": "Помощь", "payload": "help"},
+        ],
     ]
 
 
@@ -256,8 +262,11 @@ async def _send_start(
     max_client: MaxClient,
     max_user_id: str,
     chat_id: str | None,
+    display_name: str | None = None,
 ) -> None:
-    user, password = await accounts.ensure_account(session, max_user_id, chat_id)
+    user, password = await accounts.ensure_account(
+        session, max_user_id, chat_id, display_name
+    )
     text = (
         _welcome_new(user.email, password)
         if password is not None
@@ -285,15 +294,27 @@ async def _send_portal(
     )
 
 
+async def _send_stimul(
+    session: AsyncSession,
+    max_client: MaxClient,
+    user: User,
+    chat_id: str | None,
+) -> None:
+    stats = await collect_user_stats(session, user.id)
+    text = build_stimul_text(stats, user.display_name)
+    await _send(max_client, chat_id, text)
+
+
 async def _handle_command(
     session: AsyncSession,
     max_client: MaxClient,
     command: str,
     max_user_id: str,
     chat_id: str | None,
+    display_name: str | None = None,
 ) -> None:
     if command == "/start":
-        await _send_start(session, max_client, max_user_id, chat_id)
+        await _send_start(session, max_client, max_user_id, chat_id, display_name)
         return
 
     user = await repository.get_by_max_user_id(session, max_user_id)
@@ -303,10 +324,12 @@ async def _handle_command(
     if user is None:
         await _send(max_client, chat_id, NEED_START_TEXT)
         return
-    await accounts.touch_chat_id(session, user, chat_id)
+    await accounts.touch_chat_id(session, user, chat_id, display_name)
 
     if command == "/portal":
         await _send_portal(max_client, user, chat_id)
+    elif command == "/stimul":
+        await _send_stimul(session, max_client, user, chat_id)
     elif command == "/account":
         link = build_portal_link(user.id)
         await _send(
@@ -353,18 +376,26 @@ async def _handle_message(
         return
     max_user_id = str(raw_user_id)
     chat_id = _chat_id_str(recipient.get("chat_id") or raw_user_id)
+    display_name = accounts.display_name_from_max(sender)
 
     body = message.get("body") or {}
     command = _parse_command(body.get("text"))
     if command is not None:
-        await _handle_command(session, max_client, command, max_user_id, chat_id)
+        await _handle_command(
+            session,
+            max_client,
+            command,
+            max_user_id,
+            chat_id,
+            display_name,
+        )
         return
 
     user = await repository.get_by_max_user_id(session, max_user_id)
     if user is None:
         await _send(max_client, chat_id, NEED_START_TEXT)
         return
-    await accounts.touch_chat_id(session, user, chat_id)
+    await accounts.touch_chat_id(session, user, chat_id, display_name)
     await handle_message_created(request, session, user.id, payload)
 
 
@@ -386,6 +417,7 @@ async def _handle_callback(
     recipient = message.get("recipient") or {}
     chat_id = _chat_id_str(recipient.get("chat_id") or raw_user_id)
     max_user_id = str(raw_user_id)
+    display_name = accounts.display_name_from_max(callback_user)
 
     await _answer_callback(max_client, callback_id, "Готово")
 
@@ -393,7 +425,7 @@ async def _handle_callback(
     if user is None:
         await _send(max_client, chat_id, NEED_START_TEXT)
         return
-    await accounts.touch_chat_id(session, user, chat_id)
+    await accounts.touch_chat_id(session, user, chat_id, display_name)
 
     if callback_payload == "delete":
         await _send(
@@ -417,6 +449,8 @@ async def _handle_callback(
         )
     elif callback_payload == "portal":
         await _send_portal(max_client, user, chat_id)
+    elif callback_payload == "stimul":
+        await _send_stimul(session, max_client, user, chat_id)
     elif callback_payload == "reset_password":
         password = await accounts.reset_password(session, user)
         await _send(max_client, chat_id, _reset_password_text(password))
@@ -451,7 +485,14 @@ async def global_max_webhook(
         if raw_user_id is None:
             return {"ok": True}
         chat_id = _chat_id_str(payload.get("chat_id") or raw_user_id)
-        await _send_start(session, max_client, str(raw_user_id), chat_id)
+        display_name = accounts.display_name_from_max(user)
+        await _send_start(
+            session,
+            max_client,
+            str(raw_user_id),
+            chat_id,
+            display_name,
+        )
         return {"ok": True}
 
     if update_type == "message_callback":

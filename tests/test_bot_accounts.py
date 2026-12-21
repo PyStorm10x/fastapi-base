@@ -138,12 +138,22 @@ def _message_update(
     }
 
 
-def _bot_started(max_user_id: int = 4242, chat_id: int = 4242) -> dict:
+def _bot_started(
+    max_user_id: int = 4242,
+    chat_id: int = 4242,
+    first_name: str | None = None,
+    last_name: str | None = None,
+) -> dict:
+    user: dict = {"user_id": max_user_id, "is_bot": False}
+    if first_name is not None:
+        user["first_name"] = first_name
+    if last_name is not None:
+        user["last_name"] = last_name
     return {
         "update_type": "bot_started",
         "timestamp": 123,
         "chat_id": chat_id,
-        "user": {"user_id": max_user_id, "is_bot": False},
+        "user": user,
     }
 
 
@@ -234,6 +244,7 @@ async def test_bot_started_creates_account_and_shows_credentials(
         "Аккаунт",
         "Сбросить пароль",
         "Удалить аккаунт",
+        "Дать пинка",
         "Помощь",
     ]
     callbacks = {button["payload"] for button in flat if button["type"] == "callback"}
@@ -241,6 +252,7 @@ async def test_bot_started_creates_account_and_shows_credentials(
         "account",
         "reset_password",
         "delete",
+        "stimul",
         "help",
     }
 
@@ -250,6 +262,29 @@ async def test_bot_started_creates_account_and_shows_credentials(
         data={"username": "max4242", "password": password},
     )
     assert login.status_code == 200
+
+
+async def test_bot_started_stores_display_name(client, fake_max, global_bot, db_engine):
+    response = await client.post(
+        "/webhooks/max",
+        json=_bot_started(first_name="Станислав", last_name="Иванов"),
+        headers=_headers(),
+    )
+    assert response.status_code == 200
+
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with factory() as session:
+        user = await session.scalar(select(User))
+        assert user.display_name == "Станислав Иванов"
+
+    link = _extract_link(fake_max.messages[0]["buttons"])
+    link_token = link.split("token=", 1)[1]
+    exchanged = await client.post("/auth/portal-link", json={"token": link_token})
+    access_token = exchanged.json()["access_token"]
+    me = await client.get(
+        "/auth/me", headers={"Authorization": f"Bearer {access_token}"}
+    )
+    assert me.json()["display_name"] == "Станислав Иванов"
 
 
 async def test_repeat_start_does_not_create_second_account(
@@ -538,6 +573,35 @@ async def test_account_and_portal_commands_show_single_link_button(
     assert link.startswith("https://portal.test/portal/enter?token=")
 
 
+async def test_stimul_command_and_callback_send_motivation(
+    client, fake_max, global_bot, db_engine
+):
+    await client.post(
+        "/webhooks/max",
+        json=_bot_started(first_name="Станислав"),
+        headers=_headers(),
+    )
+    await client.post(
+        "/webhooks/max",
+        json=_message_update("/stimul", mid="m-stimul"),
+        headers=_headers(),
+    )
+    message = fake_max.messages[-1]
+    assert message["buttons"] is None
+    assert "Станислав" in message["text"]
+    assert "пустота" in message["text"]
+    assert "Задач — ноль" in message["text"]
+
+    await client.post(
+        "/webhooks/max",
+        json=_callback_update("stimul", callback_id="cb-stimul"),
+        headers=_headers(),
+    )
+    callback_message = fake_max.messages[-1]
+    assert callback_message["buttons"] is None
+    assert "Задач — ноль" in callback_message["text"]
+
+
 async def test_setup_global_bot_registers_webhook_and_menu(fake_max, global_bot):
     await bot_module.setup_global_bot(fake_max)
 
@@ -554,7 +618,7 @@ async def test_setup_global_bot_registers_webhook_and_menu(fake_max, global_bot)
 
     assert fake_max.commands is not None
     names = [command["name"] for command in fake_max.commands]
-    assert {"start", "portal", "delete"} <= set(names)
+    assert {"start", "portal", "delete", "stimul"} <= set(names)
     assert len(names) <= 32
 
 

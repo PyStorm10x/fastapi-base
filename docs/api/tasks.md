@@ -3,10 +3,11 @@
 ## TL;DR
 
 CRUD задач в `tasks_app`: список с фильтром по статусу и пагинацией,
-создание, чтение, частичное обновление и «мягкое» удаление (перевод в
-статус `cancelled`). Все эндпоинты требуют Bearer JWT и работают только с
-задачами текущего пользователя (`user_id` из токена). Создание и изменение
-задачи публикуют WebSocket-событие `task_created` / `task_updated`.
+создание, чтение, частичное обновление, физическое удаление и «Дать пинка»
+(`GET /tasks/stimul`). Все эндпоинты требуют Bearer JWT и работают только с
+задачами текущего пользователя (`user_id` из токена). Создание, изменение и
+удаление задачи публикуют WebSocket-события `task_created` / `task_updated` /
+`task_deleted`.
 
 ## Аутентификация
 
@@ -36,7 +37,8 @@ Bearer JWT (`Authorization: Bearer <access_token>`). Чужая задача
 }
 ```
 
-`status`: `open` | `done` | `cancelled`. `source`: `voice` | `text`.
+`status`: `open` | `done` (`cancelled` остаётся в enum для совместимости со
+старыми записями, но в UI не используется). `source`: `voice` | `text`.
 `voice_message_id` заполнен только для задач из голосовых.
 
 `template_type` — имя шаблона извлечения (`task`, `crm_activity`,
@@ -133,12 +135,12 @@ Bearer JWT (`Authorization: Bearer <access_token>`). Чужая задача
 
 | Параметр | Тип | По умолчанию | Описание |
 |---|---|---|---|
-| `status` | `open` / `done` / `cancelled` | — | Фильтр по статусу |
+| `status` | `open` / `done` | — | Фильтр по статусу (`cancelled` допустим только для старых записей) |
 | `limit` | int | 50 | Размер страницы, зажимается в `1..200` |
 | `offset` | int | 0 | Смещение, отрицательное → `0` |
 
-Сортировка: `Task.id desc`. Без `status` возвращаются все статусы, включая
-`cancelled`.
+Сортировка: `Task.id desc`. Без `status` возвращаются все существующие
+задачи (удалённые физически отсутствуют).
 
 **Ответ 200** (`TaskList`):
 
@@ -259,7 +261,7 @@ curl http://localhost:8000/tasks/42 \
 ```
 
 Ограничения: `title` — 1..500, `assignee` — до 255, `status` — `open` /
-`done` / `cancelled`.
+`done` (в UI; `cancelled` остаётся в enum для совместимости).
 
 **Ответ 200** (`TaskRead`).
 
@@ -289,15 +291,13 @@ curl -X PATCH http://localhost:8000/tasks/42 \
 ### DELETE /tasks/{task_id}
 
 **Аутентификация:** Bearer JWT
-**Описание:** «Мягкое» удаление: задача переводится в статус `cancelled`,
-физически не удаляется. Код: `tasks_app/router.py:83–96`,
-`tasks_app/services.py:31–32`.
+**Описание:** Физическое удаление задачи (без архива). Код:
+`tasks_app/router.py::delete_task`, `tasks_app/services.py::delete_task`,
+`tasks_app/repository.py::delete`.
 
-**Ответ 204** — тело отсутствует.
+**Ответ 204** — тело отсутствует. Повторный `GET /tasks/{task_id}` → 404.
 
-Публикует WS-событие `task_updated` с задачей в статусе `cancelled`.
-Запись остаётся в БД, поэтому `tasks.voice_message_id` UNIQUE продолжает
-защищать от повторного создания задачи из того же голосового — см.
+Публикует WS-событие `task_deleted` с `{"id": task_id}`. См.
 [ADR-0015](../adr/0015-soft-delete-tasks.md).
 
 **Ошибки:**
@@ -317,13 +317,34 @@ curl -i -X DELETE http://localhost:8000/tasks/42 \
 
 Исходный код: `tasks_app/router.py`, `tasks_app/services.py`
 
+---
+
+### GET /tasks/stimul
+
+**Аутентификация:** Bearer JWT
+**Описание:** «Дать пинка» — неформальный мотивационный разбор текущих задач
+и финансов пользователя (просрочки, открытые/выполненные задачи, доходы,
+расходы, баланс). Текст генерируется без LLM в `services/motivation.py`:
+`collect_user_stats` + `build_stimul_text`. Тот же текст приходит в MAX-боте
+по команде `/stimul` и кнопке «Дать пинка».
+
+**Ответ 200:**
+
+```json
+{"text": "Так, боец. ..."}
+```
+
+**Ошибки:** 401 — нет/битый токен.
+
+Исходный код: `tasks_app/router.py`, `services/motivation.py`
+
 ## Связанные документы
 
 - [README.md](README.md) — обзор API
-- [websocket.md](websocket.md) — события `task_created` / `task_updated`
+- [websocket.md](websocket.md) — события `task_created` / `task_updated` / `task_deleted`
 - [../guides/how-idempotency-works.md](../guides/how-idempotency-works.md) — `voice_message_id` UNIQUE
 - [../guides/how-multitenancy-works.md](../guides/how-multitenancy-works.md) — изоляция по `user_id`
-- [../adr/0015-soft-delete-tasks.md](../adr/0015-soft-delete-tasks.md) — soft-delete
+- [../adr/0015-soft-delete-tasks.md](../adr/0015-soft-delete-tasks.md) — физическое удаление задач
 - [../guides/how-extraction-templates-work.md](../guides/how-extraction-templates-work.md) — шаблоны извлечения и `extracted_data`
 - [../guides/how-media-and-finance-work.md](../guides/how-media-and-finance-work.md) — медиа-вход и шаблон `finance`
 - [../adr/0018-finance-extraction.md](../adr/0018-finance-extraction.md) — шаблон «финансы»

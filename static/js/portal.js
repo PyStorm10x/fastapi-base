@@ -85,6 +85,7 @@
     info:
       '<circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4M12 8h.01"></path>',
     arrowRight: '<path d="M5 12h14M12 5l7 7-7 7"></path>',
+    bolt: '<path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"></path>',
   };
 
   var TEMPLATE_META = {
@@ -194,6 +195,8 @@
   var dialog = document.getElementById("task-dialog");
   var taskForm = document.getElementById("task-form");
   var confirmDialog = document.getElementById("confirm-dialog");
+  var stimulDialog = document.getElementById("stimul-dialog");
+  var stimulText = document.getElementById("stimul-text");
   var toasts = document.getElementById("toasts");
 
   /* ---------- Утилиты ---------- */
@@ -342,6 +345,11 @@
   function userLogin() {
     if (!state.user) return "Аккаунт";
     return state.user.email || "Аккаунт";
+  }
+
+  function userDisplayName() {
+    if (!state.user) return "Аккаунт";
+    return state.user.display_name || state.user.email || "Аккаунт";
   }
 
   function isOverdue(task) {
@@ -516,12 +524,12 @@
   }
 
   function renderUser() {
-    var login = userLogin();
+    var name = userDisplayName();
     var nameEl = document.getElementById("user-name");
     var avatar = document.getElementById("user-avatar");
-    if (nameEl) nameEl.textContent = login;
+    if (nameEl) nameEl.textContent = name;
     if (avatar) {
-      var letter = login.replace(/^max/i, "").charAt(0) || login.charAt(0) || "?";
+      var letter = name.replace(/^max/i, "").charAt(0) || name.charAt(0) || "?";
       avatar.textContent = letter.toUpperCase();
     }
   }
@@ -637,41 +645,67 @@
     );
   }
 
-  function renderExtracted(task) {
-    var data = task.extracted_data;
-    if (!data || typeof data !== "object") return "";
-    var isFinance = task.template_type === "finance";
-    var items = isFinance && Array.isArray(data.items) ? data.items : null;
-    var keys = Object.keys(data).filter(function (key) {
-      if (key === "items" && isFinance) return false;
-      var value = data[key];
-      if (value === null || value === undefined || value === "") return false;
-      if (Array.isArray(value) && !value.length) return false;
-      return true;
-    });
-
-    var parts = [];
-    if (items && items.length) {
-      parts.push(renderFinanceTable(items));
-    }
-    if (keys.length) {
-      parts.push(
-        '<div class="kv-grid">' +
-          keys
-            .map(function (key) {
-              return (
-                '<div class="kv"><dt>' +
-                esc(FIELD_LABELS[key] || key) +
-                "</dt><dd>" +
-                renderValue(key, data[key]) +
-                "</dd></div>"
-              );
-            })
-            .join("") +
-          "</div>"
+  function renderDetails(task) {
+    var baseRows = [
+      '<div class="kv"><dt>Описание</dt><dd>' +
+        (task.description ? esc(task.description) : "—") +
+        "</dd></div>",
+      '<div class="kv"><dt>Исполнитель</dt><dd>' +
+        (task.assignee ? esc(task.assignee) : "—") +
+        "</dd></div>",
+    ];
+    if (task.due_at) {
+      baseRows.push(
+        '<div class="kv"><dt>Срок</dt><dd>' +
+          esc(formatDateTime(task.due_at)) +
+          "</dd></div>"
       );
     }
-    if (!parts.length) return "";
+    baseRows.push(
+      '<div class="kv"><dt>Создано</dt><dd>' +
+        esc(formatDateTime(task.created_at)) +
+        "</dd></div>",
+      '<div class="kv"><dt>Источник</dt><dd>' +
+        (task.source === "voice" ? "Голос" : "Текст") +
+        "</dd></div>"
+    );
+
+    var parts = ['<div class="kv-grid">' + baseRows.join("") + "</div>"];
+    var data = task.extracted_data;
+    if (data && typeof data === "object") {
+      var isFinance = task.template_type === "finance";
+      var items = isFinance && Array.isArray(data.items) ? data.items : null;
+      // title/description/due_at/assignee уже показаны выше из полей задачи.
+      var skip = { title: true, description: true, due_at: true, assignee: true };
+      var keys = Object.keys(data).filter(function (key) {
+        if (skip[key]) return false;
+        if (key === "items" && isFinance) return false;
+        var value = data[key];
+        if (value === null || value === undefined || value === "") return false;
+        if (Array.isArray(value) && !value.length) return false;
+        return true;
+      });
+      if (items && items.length) {
+        parts.push(renderFinanceTable(items));
+      }
+      if (keys.length) {
+        parts.push(
+          '<div class="kv-grid">' +
+            keys
+              .map(function (key) {
+                return (
+                  '<div class="kv"><dt>' +
+                  esc(FIELD_LABELS[key] || key) +
+                  "</dt><dd>" +
+                  renderValue(key, data[key]) +
+                  "</dd></div>"
+                );
+              })
+              .join("") +
+            "</div>"
+        );
+      }
+    }
     return (
       '<details class="task-details"><summary>Подробности</summary>' +
       parts.join("") +
@@ -687,9 +721,6 @@
     var source = task.source === "voice" ? "Голос" : "Текст";
     var sourceIcon = task.source === "voice" ? "mic" : "edit";
     var checkIcon = task.status === "done" ? "check" : task.status === "cancelled" ? "x" : "";
-    var desc = task.description
-      ? '<div class="task-desc">' + esc(task.description) + "</div>"
-      : "";
     var metaParts = [];
     if (due) {
       metaParts.push(
@@ -763,11 +794,10 @@
       esc(status.label) +
       "</span>" +
       "</div>" +
-      desc +
       '<div class="task-meta">' +
       metaParts.join("") +
       "</div>" +
-      renderExtracted(task) +
+      renderDetails(task) +
       "</div>" +
       '<div class="task-actions">' +
       '<button class="btn btn-icon" type="button" data-action="edit" data-id="' +
@@ -860,7 +890,7 @@
       '<section class="hero">' +
       "<div>" +
       "<h2>Здравствуйте, " +
-      esc(userLogin()) +
+      esc(userDisplayName()) +
       "!</h2>" +
       "<p>Голосовые сообщения из MAX-бота превращаются в задачи и финансовые операции. Сейчас в работе " +
       open.length +
@@ -872,6 +902,9 @@
       '<button class="btn btn-primary" type="button" data-action="add-task">' +
       icon("plus") +
       "Новая задача</button>" +
+      '<button class="btn btn-secondary" type="button" data-action="stimul">' +
+      icon("bolt") +
+      "Дать пинка</button>" +
       '<button class="btn btn-secondary" type="button" data-action="go-tasks">' +
       "Все задачи" +
       icon("arrowRight") +
@@ -1005,7 +1038,6 @@
       ["all", "Все"],
       ["open", "Открытые"],
       ["done", "Выполненные"],
-      ["cancelled", "Отменённые"],
     ];
     var segmented =
       '<div class="segmented" role="tablist">' +
@@ -1056,6 +1088,9 @@
       "</div>" +
       segmented +
       '<div class="toolbar-spacer"></div>' +
+      '<button class="btn btn-stimp" type="button" data-action="stimul" title="Дать пинка: разбор задач и финансов">' +
+      icon("bolt") +
+      "Дать пинка</button>" +
       '<button class="btn btn-icon" type="button" data-action="refresh" aria-label="Обновить" title="Обновить">' +
       icon("refresh") +
       "</button>" +
@@ -1264,14 +1299,14 @@
       '<div class="card-head"><div><div class="card-title">Аккаунт</div>' +
       '<div class="card-subtitle">Вход на портал</div></div></div>' +
       '<div class="info-list">' +
+      '<div class="info-row"><span class="label">Имя</span><span class="value">' +
+      esc(user.display_name || "—") +
+      "</span></div>" +
       '<div class="info-row"><span class="label">Логин</span><span class="value mono">' +
       esc(user.email || "—") +
       "</span></div>" +
       '<div class="info-row"><span class="label">Создан</span><span class="value">' +
       esc(createdAt) +
-      "</span></div>" +
-      '<div class="info-row"><span class="label">ID</span><span class="value mono">' +
-      esc(user.id !== undefined ? user.id : "—") +
       "</span></div>" +
       "</div>" +
       '<div class="auth-hint" style="margin-top:.9rem">' +
@@ -1428,7 +1463,7 @@
     var text = document.getElementById("confirm-text");
     if (text) {
       text.textContent =
-        "Задача «" + task.title + "» будет отменена и останется в архиве. Продолжить?";
+        "Задача «" + task.title + "» будет удалена безвозвратно. Продолжить?";
     }
     if (confirmDialog) confirmDialog.showModal();
   }
@@ -1440,7 +1475,13 @@
     if (!id) return;
     try {
       await api("/tasks/" + id, { method: "DELETE" });
-      toast("Задача отменена", "success");
+      // Убираем задачу из текущего списка сразу, не дожидаясь перезагрузки.
+      state.tasks = state.tasks.filter(function (t) {
+        return t.id !== id;
+      });
+      state.total = Math.max((state.total || 1) - 1, 0);
+      render();
+      toast("Задача удалена", "success");
       await loadAll(true);
     } catch (err) {
       handleError(err);
@@ -1456,13 +1497,33 @@
     if (!task) return;
     var next = task.status === "done" ? "open" : "done";
     try {
-      await api("/tasks/" + id, {
+      var updated = await api("/tasks/" + id, {
         method: "PATCH",
         body: JSON.stringify({ status: next }),
       });
-      task.status = next;
+      // Берём задачу из ответа сервера и перерисовываем вкладку: если новый
+      // статус не подходит под текущий фильтр, задача сразу уходит из списка.
+      var index = state.tasks.findIndex(function (t) {
+        return t.id === id;
+      });
+      if (index !== -1) {
+        state.tasks[index] = updated || task;
+      }
       render();
       toast(next === "done" ? "Задача выполнена" : "Задача возвращена в работу", "success");
+    } catch (err) {
+      handleError(err);
+    }
+  }
+
+  async function showStimul() {
+    try {
+      var data = await api("/tasks/stimul");
+      if (stimulText) {
+        stimulText.textContent =
+          (data && data.text) || "Пока нечего сказать — сделай хоть что-нибудь.";
+      }
+      if (stimulDialog) stimulDialog.showModal();
     } catch (err) {
       handleError(err);
     }
@@ -1546,6 +1607,8 @@
       setTab("settings");
     } else if (action === "refresh") {
       loadAll(true);
+    } else if (action === "stimul") {
+      showStimul();
     } else if (action === "logout") {
       logout();
     }
@@ -1616,6 +1679,21 @@
     }
     var confirmOk = document.getElementById("confirm-ok");
     if (confirmOk) confirmOk.addEventListener("click", confirmDelete);
+
+    var stimulClose = document.getElementById("stimul-close");
+    var stimulOk = document.getElementById("stimul-ok");
+    [stimulClose, stimulOk].forEach(function (btn) {
+      if (btn) {
+        btn.addEventListener("click", function () {
+          if (stimulDialog && stimulDialog.open) stimulDialog.close();
+        });
+      }
+    });
+    if (stimulDialog) {
+      stimulDialog.addEventListener("click", function (event) {
+        if (event.target === stimulDialog) stimulDialog.close();
+      });
+    }
 
     if (dialog) {
       dialog.addEventListener("click", function (event) {

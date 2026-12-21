@@ -42,3 +42,7 @@ class TaskRead(BaseModel):
 class TaskList(BaseModel):
     items: list[TaskRead]
     total: int
+
+
+class StimulRead(BaseModel):
+    text: str

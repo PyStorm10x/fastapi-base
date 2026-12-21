@@ -32,6 +32,7 @@ class UserRead(BaseModel):
 
     id: int
     email: str
+    display_name: str | None = None
     created_at: datetime
 
 

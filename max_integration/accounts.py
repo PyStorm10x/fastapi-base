@@ -29,6 +29,19 @@ def generate_password() -> str:
     return "".join(secrets.choice(_PASSWORD_ALPHABET) for _ in range(_PASSWORD_LENGTH))
 
 
+def display_name_from_max(user: dict | None) -> str | None:
+    """Имя пользователя из объекта MAX (first_name + last_name / username)."""
+    if not isinstance(user, dict):
+        return None
+    first = str(user.get("first_name") or "").strip()
+    last = str(user.get("last_name") or "").strip()
+    name = " ".join(part for part in (first, last) if part)
+    if not name:
+        name = str(user.get("name") or user.get("username") or "").strip()
+    name = name[:255].strip()
+    return name or None
+
+
 async def _unique_login(session: AsyncSession, max_user_id: str) -> str:
     base = f"max{max_user_id}"
     if await repository.get_by_email(session, base) is None:
@@ -44,6 +57,7 @@ async def ensure_account(
     session: AsyncSession,
     max_user_id: str,
     chat_id: str | None,
+    display_name: str | None = None,
 ) -> tuple[User, str | None]:
     """Возвращает (user, password).
 
@@ -53,7 +67,7 @@ async def ensure_account(
     max_user_id = str(max_user_id)
     user = await repository.get_by_max_user_id(session, max_user_id)
     if user is not None:
-        await touch_chat_id(session, user, chat_id)
+        await touch_chat_id(session, user, chat_id, display_name)
         return user, None
 
     login = await _unique_login(session, max_user_id)
@@ -61,6 +75,7 @@ async def ensure_account(
     user = User(
         email=login,
         hashed_password=hash_password(password),
+        display_name=display_name,
         max_user_id=max_user_id,
         max_chat_id=chat_id,
     )
@@ -75,7 +90,7 @@ async def ensure_account(
         user = await repository.get_by_max_user_id(session, max_user_id)
         if user is None:
             raise
-        await touch_chat_id(session, user, chat_id)
+        await touch_chat_id(session, user, chat_id, display_name)
         return user, None
     return user, password
 
@@ -84,12 +99,18 @@ async def touch_chat_id(
     session: AsyncSession,
     user: User,
     chat_id: str | None,
+    display_name: str | None = None,
 ) -> None:
-    if chat_id is None:
-        return
-    chat_id = str(chat_id)
-    if user.max_chat_id != chat_id:
-        user.max_chat_id = chat_id
+    changed = False
+    if chat_id is not None:
+        chat_id = str(chat_id)
+        if user.max_chat_id != chat_id:
+            user.max_chat_id = chat_id
+            changed = True
+    if display_name and user.display_name != display_name:
+        user.display_name = display_name
+        changed = True
+    if changed:
         await session.commit()
         await session.refresh(user)
 

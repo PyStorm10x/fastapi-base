@@ -61,6 +61,12 @@ async def test_crud_task(client):
     deleted = await client.delete(f"/tasks/{task_id}", headers=headers)
     assert deleted.status_code == 204
 
+    # Удаление физическое: задачи больше нет ни в списке, ни по id.
+    fetched_after = await client.get(f"/tasks/{task_id}", headers=headers)
+    assert fetched_after.status_code == 404
+    listed_after = await client.get("/tasks", headers=headers)
+    assert listed_after.json()["total"] == 0
+
 
 async def test_user_a_cannot_see_user_b_tasks(client):
     headers_a = await _auth_headers(client, "a@example.com")
@@ -92,8 +98,8 @@ async def test_user_a_cannot_modify_user_b_task(client):
     assert deleted.status_code == 404
 
 
-async def test_soft_delete_marks_cancelled(client):
-    headers = await _auth_headers(client, "soft@example.com")
+async def test_delete_removes_task_physically(client):
+    headers = await _auth_headers(client, "delete@example.com")
     created = await _create_task(client, headers, "Удаляемая")
     task_id = created.json()["id"]
 
@@ -101,8 +107,12 @@ async def test_soft_delete_marks_cancelled(client):
     assert deleted.status_code == 204
 
     fetched = await client.get(f"/tasks/{task_id}", headers=headers)
-    assert fetched.status_code == 200
-    assert fetched.json()["status"] == "cancelled"
+    assert fetched.status_code == 404
+    listed = await client.get("/tasks", headers=headers)
+    assert listed.json()["total"] == 0
+    # В архиве/статусе cancelled задача не остаётся.
+    cancelled = await client.get("/tasks?status=cancelled", headers=headers)
+    assert cancelled.json()["total"] == 0
 
 
 @pytest.fixture

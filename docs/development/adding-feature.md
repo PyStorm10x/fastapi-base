@@ -14,7 +14,7 @@ ADR фиксирует архитектурное решение (выбор т�
 trade-off), а не каждый новый эндпоинт. `complete` — расширение
 существующего ресурса `/tasks`, использующее уже принятые решения
 (`TaskStatus.done` уже есть в модели, см.
-[ADR-0015](../adr/0015-soft-delete-tasks.md) про статусы). **Новый ADR не
+[ADR-0015](../adr/0015-soft-delete-tasks.md) про физическое удаление и статусы). **Новый ADR не
 нужен.** Если бы мы, например, вводили новый статус или меняли схему
 хранения — ADR потребовался бы.
 
@@ -34,11 +34,11 @@ class TaskStatus(str, Enum):
 
 ## Шаг 2: сервис (`tasks_app/services.py`)
 
-Сейчас (строки 31–32):
+Сейчас (пример):
 
 ```python
-async def soft_delete_task(session: AsyncSession, task: Task) -> Task:
-    return await repository.update(session, task, {"status": TaskStatus.cancelled})
+async def delete_task(session: AsyncSession, task: Task) -> None:
+    await repository.delete(session, task)
 ```
 
 Добавляем рядом:
@@ -103,7 +103,7 @@ async def complete_task(
 
 ## Шаг 4: тест (`tests/test_tasks.py`)
 
-Рядом с `test_soft_delete_marks_cancelled` (строки 95–105):
+Рядом с `test_delete_removes_task_physically`:
 
 ```python
 async def test_complete_task_marks_done(client):
@@ -182,5 +182,5 @@ curl -X PATCH http://localhost:8000/tasks/42/complete \
 - [../api/tasks.md](../api/tasks.md) — контракт `/tasks`
 - [../guides/how-multitenancy-works.md](../guides/how-multitenancy-works.md)
 - [../guides/how-websocket-works.md](../guides/how-websocket-works.md)
-- [../adr/0015-soft-delete-tasks.md](../adr/0015-soft-delete-tasks.md)
+- [../adr/0015-soft-delete-tasks.md](../adr/0015-soft-delete-tasks.md) — физическое удаление задач
 - [../contributing.md](../contributing.md)

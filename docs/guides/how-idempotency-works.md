@@ -197,11 +197,14 @@ flowchart TD
   - Почему: в MAX `mid` уникален глобально; текущая схема уже это
     предполагает. Смена ограничения потребует миграции.
   - Как избежать: обсудить с автором, если появится реальный кейс.
-- **Ловушка 4:** физически удалять задачи.
-  - Почему: пропадёт защита уровня 2 (запись с `voice_message_id` исчезнет,
-    и повторная обработка создаст задачу заново). Именно поэтому soft-delete
-    ([ADR-0015](../adr/0015-soft-delete-tasks.md)).
-  - Как избежать: не удалять `tasks` физически.
+- **Ловушка 4:** ждать, что после физического удаления задачи защита
+  уровня 2 (`tasks.voice_message_id` UNIQUE) сохранится.
+  - Почему: запись с `voice_message_id` исчезает, и повторный запуск
+    обработки того же `voice_message_id` создаст задачу заново. По
+    [ADR-0015](../adr/0015-soft-delete-tasks.md) задачи удаляются физически;
+    на практике от дублей защищают уровень 1 (`voice_messages.max_message_id`
+    UNIQUE) и `max_tries=1` у джоба `process_voice`.
+  - Как избежать: не перезапускать джоб вручную после удаления задачи.
 
 ## Как отладить
 
@@ -231,7 +234,7 @@ flowchart TD
 - [how-arq-works.md](how-arq-works.md)
 - [how-websocket-works.md](how-websocket-works.md)
 - [../adr/0008-idempotency-voice-message-id.md](../adr/0008-idempotency-voice-message-id.md)
-- [../adr/0015-soft-delete-tasks.md](../adr/0015-soft-delete-tasks.md)
+- [../adr/0015-soft-delete-tasks.md](../adr/0015-soft-delete-tasks.md) — физическое удаление задач
 - [../adr/0013-503-on-arq-pool-none.md](../adr/0013-503-on-arq-pool-none.md)
 - Внешняя документация: SQLAlchemy —
   `https://docs.sqlalchemy.org/en/20/orm/session_transaction.html`;

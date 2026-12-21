@@ -3,19 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="dark light">
   <meta name="description" content="Слово в дело — голосовые сообщения превращаются в задачи и финансовые операции.">
   <title>{% block title %}Слово в дело{% endblock %}</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%235b5bf6'/%3E%3Cstop offset='1' stop-color='%23ec4899'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='18' fill='url(%23g)'/%3E%3Cpath d='M18 33v-2m7-8v18m7-26v34m7-24v14m7-9v4' stroke='%23fff' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2305100a'/%3E%3Crect x='3' y='3' width='58' height='58' rx='10' fill='none' stroke='%23b89b6a' stroke-width='1.5'/%3E%3Cpath d='M18 33v-2m7-8v18m7-26v34m7-24v14m7-9v4' stroke='%232ee66b' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
   <script>
     (function () {
       try {
         var stored = localStorage.getItem("portal_theme");
-        var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-        var theme = stored === "dark" || stored === "light" ? stored : (prefersDark ? "dark" : "light");
+        // По умолчанию — ночная тема; светлая включается только явным выбором.
+        var theme = stored === "light" ? "light" : "dark";
         document.documentElement.setAttribute("data-theme", theme);
       } catch (e) {
-        document.documentElement.setAttribute("data-theme", "light");
+        document.documentElement.setAttribute("data-theme", "dark");
       }
     })();
   </script>

@@ -4,10 +4,17 @@ from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_async_session
+from services.motivation import build_stimul_text, collect_user_stats
 from tasks_app import services
 from tasks_app.dependencies import get_task_or_404
 from tasks_app.models import Task, TaskStatus
-from tasks_app.schemas import TaskCreate, TaskList, TaskRead, TaskUpdate
+from tasks_app.schemas import (
+    StimulRead,
+    TaskCreate,
+    TaskList,
+    TaskRead,
+    TaskUpdate,
+)
 from tasks_app.websocket import ws_manager
 from users_app.dependencies import get_current_user
 from users_app.models import User
@@ -54,6 +61,18 @@ async def create_task(
     return task
 
 
+@router.get("/stimul", response_model=StimulRead)
+async def get_stimul(
+    current_user: CurrentUserDep,
+    session: SessionDep,
+) -> StimulRead:
+    """«Дать пинка»: мотивационный разбор задач и финансов."""
+    stats = await collect_user_stats(session, current_user.id)
+    return StimulRead(
+        text=build_stimul_text(stats, current_user.display_name),
+    )
+
+
 @router.get("/{task_id}", response_model=TaskRead)
 async def get_task(
     task_id: int,
@@ -87,10 +106,10 @@ async def delete_task(
     session: SessionDep,
 ) -> Response:
     task = await get_task_or_404(session, current_user.id, task_id)
-    task = await services.soft_delete_task(session, task)
+    await services.delete_task(session, task)
     await ws_manager.publish_local(
         current_user.id,
-        "task_updated",
-        TaskRead.model_validate(task).model_dump(mode="json"),
+        "task_deleted",
+        {"id": task_id},
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)

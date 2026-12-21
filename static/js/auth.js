@@ -16,13 +16,13 @@
     "</svg>";
 
   function currentTheme() {
-    return document.documentElement.getAttribute("data-theme") === "dark"
-      ? "dark"
-      : "light";
+    return document.documentElement.getAttribute("data-theme") === "light"
+      ? "light"
+      : "dark";
   }
 
   function applyTheme(theme) {
-    var next = theme === "dark" ? "dark" : "light";
+    var next = theme === "light" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", next);
     try {
       localStorage.setItem(THEME_KEY, next);

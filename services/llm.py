@@ -199,7 +199,17 @@ def _build_prompt(transcript: str, template: ExtractionTemplate) -> str:
             "(или не включай, если поле не required)."
         ),
     ]
+    parts.append(
+        "Поля-описания (description, raw_notes, next_shift_recommendations) "
+        "заполняй связным текстом из контекста, а не копируй заголовок."
+    )
     if template.name == "task":
+        parts.append(
+            "description — развёрнутое описание задачи из контекста "
+            "(что сделать, детали, место, участники), 1–2 предложения; "
+            "не повторяй title дословно. Если деталей в тексте нет — "
+            "сформулируй суть задачи по смыслу."
+        )
         parts.append(
             f'Если задача не извлекается — верни title="{NOT_RECOGNIZED_TITLE}".'
         )
@@ -306,7 +316,12 @@ class GigaChatClient(LLMClient):
                 {
                     "role": "system",
                     "content": [
-                        {"text": (f"Ты извлекаешь данные по шаблону {template.name}.")}
+                        {
+                            "text": (
+                                f"Ты извлекаешь данные по шаблону {template.name}. "
+                                "Пиши по-русски; описания составляй из контекста."
+                            )
+                        }
                     ],
                 },
                 {

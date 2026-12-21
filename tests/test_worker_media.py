@@ -300,6 +300,25 @@ async def test_text_task_creates_task(factory):
     assert ctx["max_client"].sent_buttons == [None]
 
 
+async def test_text_task_reply_has_human_readable_due_date(factory):
+    await _add_voice(factory, 1, "text", text_content="Создать пет-проект")
+    extraction = TaskExtraction(
+        title="Создавать пет-проект на Django",
+        description="Сделать учебный проект на Django",
+        due_at=datetime(2026, 12, 11, 0, 0, tzinfo=UTC),
+        assignee=None,
+    )
+    ctx = _ctx(factory, llm=FakeLLM(extraction))
+
+    await worker.process_voice(ctx, 1)
+
+    reply = ctx["max_client"].sent[0][2]
+    assert reply == (
+        "Задача создана: Создавать пет-проект на Django, срок: 11.12.2026 в 00:00"
+    )
+    assert "T00:00:00" not in reply
+
+
 async def test_text_empty_content_fails(factory):
     await _add_voice(factory, 1, "text", text_content="   ")
     llm = FakeLLM(_task_extraction())

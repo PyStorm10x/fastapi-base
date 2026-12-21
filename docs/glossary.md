@@ -49,7 +49,9 @@
 | **max_message_id** | Идентификатор сообщения в MAX (`message.body.mid`). Хранится в `voice_messages` с ограничением UNIQUE — дубликат webhook не создаёт вторую запись. |
 | **voice_message_id** | Внешний ключ задачи (`tasks.voice_message_id`) на запись `voice_messages` с ограничением UNIQUE — дубликат обработки не создаёт вторую задачу. |
 | **Мультитенантность** | Изоляция данных разных пользователей в одном приложении. В проекте: общий MAX-бот (`users.max_user_id` UNIQUE) или свой бот у пользователя (`max_bots.user_id` UNIQUE); все запросы фильтруются по `user_id` из JWT. См. [ADR-0005](adr/0005-multitenancy-one-bot-per-user.md), [guides/how-multitenancy-works.md](guides/how-multitenancy-works.md). |
-| **Soft-delete** | «Мягкое» удаление: запись не удаляется физически, а получает статус `cancelled`. `DELETE /tasks/{id}` переводит задачу в `TaskStatus.cancelled`. См. [ADR-0015](adr/0015-soft-delete-tasks.md). |
+| **Физическое удаление** | `DELETE /tasks/{id}` удаляет задачу из БД без архива и публикует WS-событие `task_deleted` (`{"id": ...}`). `TaskStatus.cancelled` остаётся в enum только для старых записей. См. [ADR-0015](adr/0015-soft-delete-tasks.md). |
+| **«Дать пинка» (`/stimul`)** | Мотивационный разбор задач и финансов без LLM: `services/motivation.py` (`collect_user_stats`, `build_stimul_text`), эндпоинт `GET /tasks/stimul`, команда `/stimul` и callback `stimul` в боте, кнопка в портале. |
+| **display_name** | Имя пользователя из профиля MAX (`first_name` + `last_name`), хранится в `users.display_name`, отдаётся в `UserRead`; портал показывает его вместо ID. |
 
 ## Интеграции
 

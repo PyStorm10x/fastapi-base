@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -116,6 +117,13 @@ async def _send_reply(
         logger.warning("Failed to send MAX reply: %s", type(exc).__name__)
 
 
+def _format_due(value: datetime | None) -> str | None:
+    """Человекочитаемая дата для чата: «11.12.2026 в 00:00»."""
+    if value is None:
+        return None
+    return value.strftime("%d.%m.%Y в %H:%M")
+
+
 def _build_reply(
     extraction: Any,
     template: ExtractionTemplate,
@@ -124,13 +132,17 @@ def _build_reply(
     if template.name == "task":
         if extraction.title == NOT_RECOGNIZED_TITLE:
             return MSG_NOT_RECOGNIZED
-        due = extraction.due_at.isoformat() if extraction.due_at else "не указан"
+        due = _format_due(extraction.due_at) or "не указан"
         return f"Задача создана: {extraction.title}, срок: {due}"
     if template.name == "crm_activity":
-        return (
+        reply = (
             f"CRM-активность сохранена: {extraction.company_name}"
             f" — {extraction.next_action}"
         )
+        action_date = _format_due(extraction.next_action_date)
+        if action_date:
+            reply += f", срок: {action_date}"
+        return reply
     if template.name == "field_report":
         return f"Отчёт сохранён: {fields['title']}"
     if template.name == "shift_handover":
