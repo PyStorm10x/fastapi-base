@@ -74,11 +74,19 @@ class ExtractionTemplate:
 `GigaChatClient.extract` схема берётся из шаблона:
 
 ```python
+```python
 schema = template.json_schema
-body["response_format"] = {
+body["model_options"]["response_format"] = {
     "type": "json_schema",
-    "json_schema": {"schema": schema},
+    "schema": schema,
+    "strict": True,
 }
+```
+
+Используется v2 endpoint (`GIGACHAT_CHAT_URL=https://api.giga.chat/v2/chat/completions`,
+модель `GIGACHAT_MODEL=GigaChat-2-Max`): на v1 структурированный вывод
+работает некорректно — вложенный `json_schema.schema` даёт 400, а плоский
+`schema` игнорируется.
 ```
 
 `$defs` для вложенных моделей (`ExpenseItem`, `IncidentItem`) передаются как

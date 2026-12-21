@@ -50,29 +50,38 @@ scope=GIGACHAT_SCOPE&grant_type=client_credentials
 Тело запроса:
 
 ```json
+```json
 {
-  "model": "GigaChat",
+  "model": "GigaChat-2-Max",
   "messages": [
-    {"role": "system", "content": "Ты извлекаешь задачи."},
-    {"role": "user", "content": "<промпт + транскрипт>"}
+    {"role": "system", "content": [{"text": "Ты извлекаешь данные по шаблону task."}]},
+    {"role": "user", "content": [{"text": "<промпт + транскрипт>"}]}
   ],
-  "temperature": 0,
-  "response_format": {
-    "type": "json_schema",
-    "json_schema": {
+  "model_options": {
+    "temperature": 0,
+    "response_format": {
+      "type": "json_schema",
       "schema": {
         "type": "object",
         "properties": {
           "title": {"type": "string"},
-          "description": {"type": ["string", "null"]},
-          "due_at": {"type": ["string", "null"]},
-          "assignee": {"type": ["string", "null"]}
+          "description": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "due_at": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+          "assignee": {"anyOf": [{"type": "string"}, {"type": "null"}]}
         },
         "required": ["title"]
-      }
+      },
+      "strict": true
     }
   }
 }
+```
+
+Endpoint — `https://api.giga.chat/v2/chat/completions` (`GIGACHAT_CHAT_URL`),
+модель — `GIGACHAT_MODEL` (по умолчанию `GigaChat-2-Max`). На v1
+(`gigachat.devices.sberbank.ru`) структурированный вывод не работает:
+вложенный `json_schema.schema` возвращает 400, а плоский `schema`
+игнорируется моделью.
 ```
 
 Промпт `_build_prompt` (строки 81–90):

@@ -37,7 +37,7 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 GIGACHAT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
-GIGACHAT_CHAT_URL = "https://gigachat.devices.sberbank.ru/api/v1/chat/completions"
+GIGACHAT_CHAT_URL = "https://api.giga.chat/v2/chat/completions"
 NOT_RECOGNIZED_TITLE = "Не удалось распознать задачу"
 
 
@@ -214,7 +214,8 @@ class GigaChatClient(LLMClient):
         credentials: str | None = None,
         scope: str | None = None,
         oauth_url: str = GIGACHAT_OAUTH_URL,
-        chat_url: str = GIGACHAT_CHAT_URL,
+        chat_url: str | None = None,
+        model: str | None = None,
     ) -> None:
         self._http = http_client
         self._credentials = (
@@ -222,7 +223,8 @@ class GigaChatClient(LLMClient):
         )
         self._scope = scope if scope is not None else settings.gigachat_scope
         self._oauth_url = oauth_url
-        self._chat_url = chat_url
+        self._chat_url = chat_url or settings.gigachat_chat_url
+        self._model = model or settings.gigachat_model
         self._token: str | None = None
         self._token_expires_at: float = 0.0
 
@@ -263,6 +265,23 @@ class GigaChatClient(LLMClient):
         self._token_expires_at = time.time() + expires_in
         return self._token
 
+    @staticmethod
+    def _extract_content(data: dict[str, Any]) -> Any:
+        """Текст ответа GigaChat: v2 (messages[].content[].text) и v1
+        (choices[0].message.content) — оба формата."""
+        if isinstance(data.get("messages"), list) and data["messages"]:
+            content = data["messages"][0].get("content")
+        else:
+            content = data["choices"][0]["message"]["content"]
+        if isinstance(content, list):
+            parts = [
+                part.get("text", "")
+                for part in content
+                if isinstance(part, dict) and "text" in part
+            ]
+            return "".join(parts)
+        return content
+
     async def extract(
         self,
         transcript: str,
@@ -273,26 +292,35 @@ class GigaChatClient(LLMClient):
         token = await self._get_token()
         # Схема берётся из Pydantic-модели шаблона (model_json_schema()).
         # Передаём как есть, включая $defs для вложенных моделей
-        # (ExpenseItem/IncidentItem): GigaChat принимает json_schema
-        # целиком. Если конкретная версия API начнёт отклонять $defs —
-        # развернуть ссылки inline (см. ADR-0016).
+        # (ExpenseItem/IncidentItem).
+        #
+        # Формат актуального GigaChat API (v2, model_options):
+        # response_format = {"type": "json_schema", "schema": ...,
+        # "strict": true}. На v1 вложенный json_schema.schema даёт 400
+        # "Empty schema with json format type is not supported", а
+        # плоский schema игнорируется моделью.
         schema = template.json_schema
         body: dict[str, Any] = {
-            "model": "GigaChat",
+            "model": self._model,
             "messages": [
                 {
                     "role": "system",
-                    "content": (f"Ты извлекаешь данные по шаблону {template.name}."),
+                    "content": [
+                        {"text": (f"Ты извлекаешь данные по шаблону {template.name}.")}
+                    ],
                 },
                 {
                     "role": "user",
-                    "content": _build_prompt(transcript, template),
+                    "content": [{"text": _build_prompt(transcript, template)}],
                 },
             ],
-            "temperature": 0,
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {"schema": schema},
+            "model_options": {
+                "temperature": 0,
+                "response_format": {
+                    "type": "json_schema",
+                    "schema": schema,
+                    "strict": True,
+                },
             },
         }
         try:
@@ -320,7 +348,7 @@ class GigaChatClient(LLMClient):
 
         try:
             data = response.json()
-            content = data["choices"][0]["message"]["content"]
+            content = self._extract_content(data)
             if content is None:
                 # GigaChat иногда возвращает content: null; json.loads(None)
                 # бросил бы TypeError, который не ловится ниже.

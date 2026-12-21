@@ -22,11 +22,18 @@
   `grant_type=client_credentials`; токен кэшируется с учётом `expires_in`
   (значение в миллисекундах переводится в секунды, если `> 100000`), с
   запасом 60 секунд до истечения;
-- **формат ответа**: `response_format = {"type": "json_schema",
-  "json_schema": {"schema": schema}}` (строки 153–174) со схемой
-  `title` (обязателен), `description`, `due_at`, `assignee`;
+- **формат ответа**: `POST https://api.giga.chat/v2/chat/completions`
+  (настраивается `GIGACHAT_CHAT_URL`, модель — `GIGACHAT_MODEL`,
+  по умолчанию `GigaChat-2-Max`) с `model_options.response_format =
+  {"type": "json_schema", "schema": schema, "strict": true}` и
+  `model_options.temperature = 0`. Важно: на v1 (`gigachat.devices.sberbank.ru`)
+  вложенный `json_schema.schema` даёт `400 Empty schema with json format
+  type is not supported`, а плоский `schema` модель игнорирует и отвечает
+  произвольным текстом. В v2 сообщения передаются как `content: [{"text":
+  "..."}]`, а ответ читается из `messages[0].content[0].text`
+  (поддерживается и v1-формат `choices[0].message.content`);
 - **`temperature: 0`** — детерминированный вывод;
-- **промпт** `_build_prompt` (строки 81–90) передаёт текущее время для
+- **промпт** `_build_prompt` передаёт текущее время для
   вычисления относительных дат («завтра», «в пятницу»), требует ISO8601 для
   `due_at`, запрещает выдумывать дату (`null`) и задаёт `title =
   NOT_RECOGNIZED_TITLE` («Не удалось распознать задачу»), если задача не

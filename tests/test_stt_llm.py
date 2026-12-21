@@ -286,7 +286,7 @@ def _gigachat_client(content, captured):
         captured.append(request)
         return httpx.Response(
             200,
-            json={"choices": [{"message": {"content": content}}]},
+            json={"messages": [{"role": "assistant", "content": [{"text": content}]}]},
         )
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -309,10 +309,12 @@ async def test_gigachat_extract_for_each_template(name):
     assert isinstance(result, template.model_class)
     assert captured
     body = _json.loads(captured[0].content)
-    assert body["temperature"] == 0
-    assert body["response_format"]["type"] == "json_schema"
-    assert body["response_format"]["json_schema"]["schema"] == template.json_schema
-    assert template.name in body["messages"][1]["content"]
+    options = body["model_options"]
+    assert options["temperature"] == 0
+    assert options["response_format"]["type"] == "json_schema"
+    assert options["response_format"]["schema"] == template.json_schema
+    assert options["response_format"]["strict"] is True
+    assert template.name in body["messages"][1]["content"][0]["text"]
 
 
 async def test_gigachat_extract_invalid_json_raises():

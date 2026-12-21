@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     # GigaChat
     gigachat_credentials: str = "change-me"
     gigachat_scope: str = "GIGACHAT_API_PERS"
+    # v2 нужен для структурированного вывода (response_format.json_schema):
+    # на v1 GigaChat игнорирует схему и отвечает произвольным текстом.
+    gigachat_model: str = "GigaChat-2-Max"
+    gigachat_chat_url: str = "https://api.giga.chat/v2/chat/completions"
 
     # STT
     stt_provider: str = "stub"

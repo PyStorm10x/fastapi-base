@@ -42,8 +42,10 @@
   - `TEMPLATES: dict[str, ExtractionTemplate]`, `get_template(name)` (KeyError
     с понятным текстом), `list_templates()`.
 - LLM-клиент: `LLMClient.extract(transcript, template) -> BaseModel`; у
-  `GigaChatClient` `response_format.json_schema.schema = template.json_schema`
-  (`$defs` передаются как есть), `temperature=0`, ошибки JSON/схемы/лишнего
+  `GigaChatClient` (v2 chat/completions)
+  `model_options.response_format = {"type": "json_schema", "schema":
+  template.json_schema, "strict": true}` (`$defs` передаются как есть),
+  `model_options.temperature=0`, ошибки JSON/схемы/лишнего
   поля → `LLMInvalidResponse` (retryable).
 - Маппинг payload в базовые поля `Task` —
   `services/extraction_mapping.py::map_to_task_fields(extraction, template_name)`.
