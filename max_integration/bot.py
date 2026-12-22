@@ -81,7 +81,7 @@ ABOUT_TEXT = (
     "• [Consierge_bot](https://t.me/pysupport_bot) — телеграм-бот с AI\n"
     "• [Infra-Sentinel](https://infrasentineldev.duckdns.org/) — сайт с AI\n"
     "• [Foodgram](https://foodgramdev.duckdns.org/) — сайт на Django RF\n"
-    "• [Watchdog_bot](https://t.me/staholos_bot) — текущий бот API"
+    "• [Watchdog_bot](https://t.me/staholos_bot) — телеграм-бот API"
 )
 
 EMPTY_TASKS_TEXT = (
