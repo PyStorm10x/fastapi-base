@@ -36,6 +36,7 @@ class FakeMaxClient:
         chat_id: str,
         text: str,
         buttons: list[list[dict]] | None = None,
+        text_format: str | None = None,
     ) -> dict:
         self.messages.append(
             {
@@ -43,6 +44,7 @@ class FakeMaxClient:
                 "chat_id": chat_id,
                 "text": text,
                 "buttons": buttons,
+                "format": text_format,
             }
         )
         if self.send_error is not None:
@@ -770,12 +772,14 @@ async def test_about_command_and_callback_tell_about_project(
     )
     message = fake_max.messages[-1]
     assert message["buttons"] is None
+    assert message["format"] == "markdown"
     text = message["text"]
     assert "Задачи" in text
     assert "Финансы" in text
     assert "чек" in text
     assert "перевод" in text
     assert "CRM" in text
+    assert "https://t.me/pysupport_bot" in text
 
     await client.post(
         "/webhooks/max",

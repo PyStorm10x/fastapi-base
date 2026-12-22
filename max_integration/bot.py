@@ -255,23 +255,22 @@ async def _send(
     chat_id: str | None,
     text: str,
     buttons: list[list[dict]] | None = None,
+    text_format: str | None = None,
 ) -> None:
     if chat_id is None:
         return
     try:
+        kwargs: dict = {}
         if buttons:
-            await max_client.send_message(
-                settings.max_bot_token,
-                chat_id,
-                text,
-                buttons=buttons,
-            )
-        else:
-            await max_client.send_message(
-                settings.max_bot_token,
-                chat_id,
-                text,
-            )
+            kwargs["buttons"] = buttons
+        if text_format:
+            kwargs["text_format"] = text_format
+        await max_client.send_message(
+            settings.max_bot_token,
+            chat_id,
+            text,
+            **kwargs,
+        )
     except MaxAPIError as exc:
         # Не роняем webhook: иначе MAX будет ретраить и дублировать
         # события. Ошибка видна в логах, пользователь может повторить
@@ -401,7 +400,7 @@ async def _handle_command(
         await _send(max_client, chat_id, HELP_TEXT)
         return
     if command == "/about":
-        await _send(max_client, chat_id, ABOUT_TEXT)
+        await _send(max_client, chat_id, ABOUT_TEXT, text_format="markdown")
         return
     if user is None:
         await _send(max_client, chat_id, NEED_START_TEXT)
@@ -541,7 +540,7 @@ async def _handle_callback(
     elif callback_payload == "tasks":
         await _send_tasks(session, max_client, user, chat_id)
     elif callback_payload == "about":
-        await _send(max_client, chat_id, ABOUT_TEXT)
+        await _send(max_client, chat_id, ABOUT_TEXT, text_format="markdown")
     elif callback_payload == "stimul":
         await _send_stimul(session, max_client, user, chat_id, llm)
     elif callback_payload == "advice":

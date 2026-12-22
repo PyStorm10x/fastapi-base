@@ -166,6 +166,7 @@ class MaxClient:
         chat_id: str,
         text: str,
         buttons: list[list[dict]] | None = None,
+        text_format: str | None = None,
     ) -> dict:
         # В актуальном MAX id личного диалога (chat_id) не равен id
         # пользователя (user_id): например, chat_id=688256407, а
@@ -174,6 +175,8 @@ class MaxClient:
         # отсутствовал и в chat_id был сохранён sender.user_id.
         headers = self._auth_headers(bot_token)
         body: dict = {"text": text}
+        if text_format:
+            body["format"] = text_format
         if buttons:
             body["attachments"] = [
                 {
