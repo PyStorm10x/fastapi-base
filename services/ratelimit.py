@@ -26,6 +26,11 @@ class RateRule:
 # легитимному пользователю вход.
 LOGIN_RULE = RateRule(prefix="rl:login", limit=10, window=60)
 REGISTER_RULE = RateRule(prefix="rl:register", limit=5, window=3600)
+# Обмен ссылки-входа из бота на access_token идемпотентен и защищён
+# подписанным JWT: перебор невозможен. Жёсткий лимит здесь только мешает
+# пользователю, который перезагрузил страницу или открыл ссылку несколько
+# раз (а за Traefik все запросы приходят с одного IP прокси).
+PORTAL_LINK_RULE = RateRule(prefix="rl:portal_link", limit=60, window=60)
 
 
 # Fallback, когда Redis недоступен: счётчик в памяти процесса.

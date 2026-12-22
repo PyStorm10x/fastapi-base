@@ -11,6 +11,7 @@ from tasks_app.dependencies import get_task_or_404
 from tasks_app.models import Task, TaskStatus
 from tasks_app.schemas import (
     AdviceRead,
+    FinanceItemUpdate,
     StimulRead,
     TaskCreate,
     TaskList,
@@ -124,6 +125,24 @@ async def delete_task(
         {"id": task_id},
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.patch("/{task_id}/finance/{item_index}", response_model=TaskRead)
+async def update_finance_item(
+    task_id: int,
+    item_index: int,
+    payload: FinanceItemUpdate,
+    current_user: CurrentUserDep,
+    session: SessionDep,
+) -> Task:
+    task = await get_task_or_404(session, current_user.id, task_id)
+    task = await services.update_finance_item(session, task, item_index, payload)
+    await ws_manager.publish_local(
+        current_user.id,
+        "task_updated",
+        TaskRead.model_validate(task).model_dump(mode="json"),
+    )
+    return task
 
 
 @router.delete("/{task_id}/finance/{item_index}", response_model=TaskRead | None)

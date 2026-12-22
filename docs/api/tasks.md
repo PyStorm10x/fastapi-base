@@ -327,6 +327,45 @@ curl -i -X DELETE http://localhost:8000/tasks/42 \
 
 ---
 
+### PATCH /tasks/{task_id}/finance/{item_index}
+
+**Аутентификация:** Bearer JWT
+**Описание:** Частично отредактировать одну финансовую операцию из
+`extracted_data.items` (по индексу в списке). Код:
+`tasks_app/router.py::update_finance_item`,
+`tasks_app/services.py::update_finance_item`. Тело —
+`FinanceItemUpdate`: любое подмножество полей `entry_type`
+(`income`/`expense`), `amount` (≥ 0), `currency` (1..8), `category`,
+`description`, `occurred_at`, `vendor`, `payment_method`
+(`cash`/`card`/`transfer`/`unknown`). Непереданные поля сохраняют прежние
+значения; `null` очищает необязательное поле. Обновлённая операция
+валидируется `FinanceItem` (невалидные значения → `422`). Для старых задач
+`template_type="finance"` `title`/`description` пересчитываются через
+`map_to_task_fields`; у `task_finance` заголовок задачи не меняется.
+
+**Ответ 200** — обновлённая `TaskRead`. Публикует WS-событие `task_updated`.
+
+**Ошибки:**
+
+| Код | Когда | Тело |
+|---|---|---|
+| 401 | Нет/битый токен | `{"detail": "Could not validate credentials"}` |
+| 404 | Задачи нет, она чужая или индекса нет | `{"detail": "Task not found"}` / `{"detail": "Finance item not found"}` |
+| 422 | Невалидные поля или `task_id`/`item_index` не число | `{"detail": [...]}` / `{"detail": "Invalid finance item"}` |
+
+**Пример curl:**
+
+```bash
+curl -X PATCH http://localhost:8000/tasks/44/finance/0 \
+  -H "Authorization: Bearer <access_token>" \
+  -H "Content-Type: application/json" \
+  -d '{"amount": 4200.5, "category": "Инструменты", "vendor": "Петрович"}'
+```
+
+Исходный код: `tasks_app/router.py`, `tasks_app/services.py`
+
+---
+
 ### DELETE /tasks/{task_id}/finance/{item_index}
 
 **Аутентификация:** Bearer JWT

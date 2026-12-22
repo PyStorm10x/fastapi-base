@@ -25,6 +25,10 @@
         Задачи
         <span class="nav-count" id="nav-tasks-count">0</span>
       </a>
+      <a class="nav-item" href="/portal#kanban" data-tab="kanban">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="5" height="18" rx="1"></rect><rect x="10" y="3" width="5" height="12" rx="1"></rect><rect x="17" y="3" width="4" height="16" rx="1"></rect></svg>
+        Канбан
+      </a>
       <a class="nav-item" href="/portal#finance" data-tab="finance">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"></path><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"></path><path d="M18 12a2 2 0 0 0 0 4h4v-4z"></path></svg>
         Финансы
@@ -114,6 +118,129 @@
     <div class="modal-foot">
       <button class="btn btn-ghost" type="button" id="task-cancel-2">Отмена</button>
       <button class="btn btn-primary" type="submit" id="task-submit">
+        <span class="spinner" aria-hidden="true"></span>
+        <span class="btn-label">Сохранить</span>
+      </button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="modal" id="finance-dialog">
+  <form class="modal-card" id="finance-form" novalidate>
+    <div class="modal-head">
+      <h2>Редактировать операцию</h2>
+      <button class="btn btn-icon" type="button" id="finance-cancel" aria-label="Закрыть">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" name="task_id">
+      <input type="hidden" name="item_index">
+      <div class="field-row">
+        <label class="field" for="finance-type">
+          <span>Тип</span>
+          <select class="input" id="finance-type" name="entry_type">
+            <option value="expense">Расход</option>
+            <option value="income">Доход</option>
+          </select>
+        </label>
+        <label class="field" for="finance-amount">
+          <span>Сумма</span>
+          <input class="input" id="finance-amount" type="number" name="amount" min="0" step="0.01" required>
+        </label>
+      </div>
+      <div class="field-row">
+        <label class="field" for="finance-currency">
+          <span>Валюта</span>
+          <input class="input" id="finance-currency" type="text" name="currency" maxlength="8" placeholder="RUB">
+        </label>
+        <label class="field" for="finance-date">
+          <span>Дата</span>
+          <input class="input" id="finance-date" type="datetime-local" name="occurred_at">
+        </label>
+      </div>
+      <div class="field-row">
+        <label class="field" for="finance-category">
+          <span>Категория</span>
+          <input class="input" id="finance-category" type="text" name="category" maxlength="255">
+        </label>
+        <label class="field" for="finance-vendor">
+          <span>Контрагент</span>
+          <input class="input" id="finance-vendor" type="text" name="vendor" maxlength="255">
+        </label>
+      </div>
+      <label class="field" for="finance-payment">
+        <span>Способ оплаты</span>
+        <select class="input" id="finance-payment" name="payment_method">
+          <option value="">Не указано</option>
+          <option value="cash">Наличные</option>
+          <option value="card">Карта</option>
+          <option value="transfer">Перевод</option>
+          <option value="unknown">Неизвестно</option>
+        </select>
+      </label>
+      <label class="field" for="finance-description">
+        <span>Описание</span>
+        <textarea class="input textarea" id="finance-description" name="description"></textarea>
+      </label>
+      <div class="form-error" id="finance-error" role="alert"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" type="button" id="finance-cancel-2">Отмена</button>
+      <button class="btn btn-primary" type="submit" id="finance-submit">
+        <span class="spinner" aria-hidden="true"></span>
+        <span class="btn-label">Сохранить</span>
+      </button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="modal" id="kanban-dialog">
+  <form class="modal-card" id="kanban-form" novalidate>
+    <div class="modal-head">
+      <h2 id="kanban-dialog-title">Новая карточка</h2>
+      <button class="btn btn-icon" type="button" id="kanban-cancel" aria-label="Закрыть">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" name="id">
+      <label class="field" for="kanban-title">
+        <span>Название</span>
+        <input class="input" id="kanban-title" type="text" name="title" maxlength="500" placeholder="Например, подготовить презентацию" required>
+      </label>
+      <label class="field" for="kanban-description">
+        <span>Описание</span>
+        <textarea class="input textarea" id="kanban-description" name="description" maxlength="5000" placeholder="Подробности, чек-лист, заметки"></textarea>
+      </label>
+      <label class="field" for="kanban-column">
+        <span>Колонка</span>
+        <select class="input" id="kanban-column" name="column"></select>
+      </label>
+      <div class="form-error" id="kanban-error" role="alert"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" type="button" id="kanban-cancel-2">Отмена</button>
+      <button class="btn btn-primary" type="submit" id="kanban-submit">
+        <span class="spinner" aria-hidden="true"></span>
+        <span class="btn-label">Сохранить</span>
+      </button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="modal" id="kanban-columns-dialog">
+  <form class="modal-card" id="kanban-columns-form" novalidate>
+    <div class="modal-head">
+      <h2>Названия колонок</h2>
+      <button class="btn btn-icon" type="button" id="kanban-columns-cancel" aria-label="Закрыть">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+      </button>
+    </div>
+    <div class="modal-body" id="kanban-columns-fields"></div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" type="button" id="kanban-columns-cancel-2">Отмена</button>
+      <button class="btn btn-primary" type="submit" id="kanban-columns-submit">
         <span class="spinner" aria-hidden="true"></span>
         <span class="btn-label">Сохранить</span>
       </button>

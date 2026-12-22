@@ -72,7 +72,7 @@ MAX-бота → голосовое → задача → идемпотентн�
       сертификат получен (ошибки — см.
       [operations/troubleshooting.md](operations/troubleshooting.md)).
 - [ ] `https://<DOMAIN>/register` открывается, регистрация проходит.
-- [ ] Вход через `/login` → открывается `/portal` (вкладки «Обзор», «Задачи», «Финансы», «Настройки»).
+- [ ] Вход через `/login` → открывается `/portal` (вкладки «Обзор», «Задачи», «Канбан», «Финансы», «Настройки»).
 - [ ] `GET /settings/max` с Bearer-токеном отвечает
       `{"max_bot_id": null, "is_active": false, "has_token": false}` (бот
       ещё не настроен).

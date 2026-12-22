@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth import hash_password
+from kanban_app.models import KanbanCard
 from max_integration.models import VoiceMessage
 from settings_app.models import MaxBot
 from tasks_app.models import Task
@@ -129,6 +130,7 @@ async def delete_account(session: AsyncSession, user: User) -> None:
     Порядок важен из-за FK: tasks.voice_message_id → voice_messages.id.
     """
     await session.execute(delete(Task).where(Task.user_id == user.id))
+    await session.execute(delete(KanbanCard).where(KanbanCard.user_id == user.id))
     await session.execute(delete(VoiceMessage).where(VoiceMessage.user_id == user.id))
     await session.execute(delete(MaxBot).where(MaxBot.user_id == user.id))
     await session.execute(delete(User).where(User.id == user.id))

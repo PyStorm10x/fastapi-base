@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -50,3 +51,16 @@ class StimulRead(BaseModel):
 
 class AdviceRead(BaseModel):
     text: str
+
+
+class FinanceItemUpdate(BaseModel):
+    """Частичное редактирование одной финансовой операции."""
+
+    entry_type: Literal["income", "expense"] | None = None
+    amount: float | None = Field(default=None, ge=0)
+    currency: str | None = Field(default=None, min_length=1, max_length=8)
+    category: str | None = Field(default=None, max_length=255)
+    description: str | None = None
+    occurred_at: datetime | None = None
+    vendor: str | None = Field(default=None, max_length=255)
+    payment_method: Literal["cash", "card", "transfer", "unknown"] | None = None

@@ -129,8 +129,9 @@ MAX, статус в Redis, `ws:events`) не меняется. Подробно
 | Retry | Повтор транзиентных ошибок (3 попытки, `2**attempt`) | `services/retry.py` | [guides/how-arq-works.md](guides/how-arq-works.md) |
 | Redis | Очередь ARQ, Pub/Sub `ws:events`, статусы `voice:{mid}` (TTL 1 час) | `redis_db.py`, `services/voice_status.py`, `max_integration/events.py` | [ADR-0004](adr/0004-redis-single-instance.md) |
 | WebSocket | Соединения портала, рассылка событий по `user_id` | `tasks_app/websocket.py`, `max_integration/events.py` | [ADR-0004](adr/0004-redis-single-instance.md), [ADR-0009](adr/0009-websocket-auth-query-param.md) |
-| Портал | HTML-каркасы (Jinja2) + ванильный JS/CSS: обзор, задачи, финансы, настройки; статика `/static` | `tasks_app/portal.py`, `templates/`, `static/` | [ADR-0011](adr/0011-jinja2-htmx-no-spa.md) |
-| PostgreSQL | Основное хранилище (`users`, `max_bots`, `voice_messages`, `tasks`) | `database.py`, `shared.py`, `migrations/` | [ADR-0002](adr/0002-sqlalchemy-2-async.md), [ADR-0010](adr/0010-postgresql-vs-sqlite.md) |
+| Канбан | Отдельная от задач доска: 4 фиксированные колонки с пользовательскими названиями (`users.kanban_columns`), карточки (`kanban_cards`), CRUD `/kanban*`, переиндексация `position`, WS `kanban_updated` | `kanban_app/` | [api/kanban.md](api/kanban.md) |
+| Портал | HTML-каркасы (Jinja2) + ванильный JS/CSS: обзор, задачи, канбан, финансы, настройки; статика `/static` | `tasks_app/portal.py`, `templates/`, `static/` | [ADR-0011](adr/0011-jinja2-htmx-no-spa.md) |
+| PostgreSQL | Основное хранилище (`users`, `max_bots`, `voice_messages`, `tasks`, `kanban_cards`) | `database.py`, `shared.py`, `migrations/` | [ADR-0002](adr/0002-sqlalchemy-2-async.md), [ADR-0010](adr/0010-postgresql-vs-sqlite.md) |
 | Шифрование | Шифрование/расшифровка `bot_token` и `webhook_secret` | `services/crypto.py` | [ADR-0007](adr/0007-fernet-encryption.md) |
 | Логирование | JSON-логи с `request_id` через `ContextVar` | `services/logging.py` | [ADR-0012](adr/0012-structured-json-logging.md) |
 | Инфраструктура | Postgres, Redis, api, arq-worker, существующий Traefik | `deploy/docker-compose.yml`, `deploy/Dockerfile`, `entrypoint.sh` | [operations/deployment.md](operations/deployment.md) |
@@ -182,6 +183,11 @@ MAX, статус в Redis, `ws:events`) не меняется. Подробно
     дублируются (сверка по `file_id`/`transcript`), операции удаляются
     построчно, в портале — отдельные вкладки «Задачи» и «Финансы». См.
     [ADR-0018](adr/0018-finance-extraction.md).
+11. **Канбан — отдельная лёгкая сущность.** `kanban_cards` не ссылается на
+    `tasks`: доска — дополнительный инструмент планирования, а не
+    представление задач. Колонки фиксированы по ключам, переименовываются
+    только подписи; порядок задаётся целочисленным `position` с
+    переиндексацией при перемещении. См. [api/kanban.md](api/kanban.md).
 
 ## Что было бы, если...
 

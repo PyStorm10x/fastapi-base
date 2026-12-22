@@ -310,6 +310,140 @@ async def test_delete_finance_item_keeps_task_with_task_finance(client, db_engin
     assert fetched.status_code == 200
 
 
+async def test_update_finance_item_updates_fields_and_title(client, db_engine):
+    from tasks_app.models import Task
+
+    headers = await _auth_headers(client, "finance-edit@example.com")
+    me = await client.get("/auth/me", headers=headers)
+    user_id = me.json()["id"]
+
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add(
+            Task(
+                user_id=user_id,
+                title="Расход: 3500 RUB",
+                template_type="finance",
+                source="voice",
+                extracted_data={
+                    "items": [
+                        {
+                            "entry_type": "expense",
+                            "amount": 3500,
+                            "currency": "RUB",
+                            "category": "Материалы",
+                            "vendor": "Леруа",
+                        }
+                    ],
+                    "raw_notes": "чек",
+                },
+            )
+        )
+        await session.commit()
+
+    listed = await client.get("/tasks", headers=headers)
+    task_id = listed.json()["items"][0]["id"]
+
+    response = await client.patch(
+        f"/tasks/{task_id}/finance/0",
+        headers=headers,
+        json={
+            "amount": 4200.5,
+            "category": "Инструменты",
+            "vendor": "Петрович",
+            "payment_method": "card",
+            "description": "Шурупы и дюбели",
+            "occurred_at": "2026-12-20T10:00:00Z",
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["title"] == "Расход: 4200.5 RUB"
+    assert "Петрович" in data["description"]
+    assert "Инструменты" in data["description"]
+    item = data["extracted_data"]["items"][0]
+    assert item["amount"] == 4200.5
+    assert item["category"] == "Инструменты"
+    assert item["vendor"] == "Петрович"
+    assert item["payment_method"] == "card"
+    assert item["description"] == "Шурупы и дюбели"
+    assert item["occurred_at"].startswith("2026-12-20T10:00:00")
+    assert data["extracted_data"]["raw_notes"] == "чек"
+
+
+async def test_update_finance_item_validation_and_isolation(client, db_engine):
+    from tasks_app.models import Task
+
+    headers_a = await _auth_headers(client, "finance-edit-a@example.com")
+    headers_b = await _auth_headers(client, "finance-edit-b@example.com")
+    me = await client.get("/auth/me", headers=headers_a)
+    user_id = me.json()["id"]
+
+    factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add(
+            Task(
+                user_id=user_id,
+                title="Оплатить материалы",
+                template_type="task_finance",
+                source="voice",
+                extracted_data={
+                    "title": "Оплатить материалы",
+                    "items": [
+                        {
+                            "entry_type": "expense",
+                            "amount": 3500,
+                            "currency": "RUB",
+                        }
+                    ],
+                },
+            )
+        )
+        await session.commit()
+
+    listed = await client.get("/tasks", headers=headers_a)
+    task_id = listed.json()["items"][0]["id"]
+
+    updated = await client.patch(
+        f"/tasks/{task_id}/finance/0",
+        headers=headers_a,
+        json={"amount": 100, "entry_type": "income"},
+    )
+    assert updated.status_code == 200
+    data = updated.json()
+    # Объединённая задача сохраняет свой заголовок.
+    assert data["title"] == "Оплатить материалы"
+    assert data["extracted_data"]["items"][0]["entry_type"] == "income"
+
+    bad_amount = await client.patch(
+        f"/tasks/{task_id}/finance/0",
+        headers=headers_a,
+        json={"amount": -5},
+    )
+    assert bad_amount.status_code == 422
+
+    bad_type = await client.patch(
+        f"/tasks/{task_id}/finance/0",
+        headers=headers_a,
+        json={"entry_type": "other"},
+    )
+    assert bad_type.status_code == 422
+
+    bad_index = await client.patch(
+        f"/tasks/{task_id}/finance/5",
+        headers=headers_a,
+        json={"amount": 10},
+    )
+    assert bad_index.status_code == 404
+
+    foreign = await client.patch(
+        f"/tasks/{task_id}/finance/0",
+        headers=headers_b,
+        json={"amount": 10},
+    )
+    assert foreign.status_code == 404
+
+
 async def test_websocket_isolated_between_users():
     from tasks_app.websocket import ConnectionManager
 

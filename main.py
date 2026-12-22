@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from redis.asyncio import Redis
 
 from config import settings
+from kanban_app.router import router as kanban_router
 from max_integration.bot import router as bot_router
 from max_integration.bot import setup_global_bot
 from max_integration.client import MaxClient
@@ -20,7 +21,12 @@ from max_integration.events import WS_CHANNEL, subscriber_loop
 from max_integration.webhook import router as webhook_router
 from services.llm import GigaChatClient
 from services.logging import request_id_var, setup_logging
-from services.ratelimit import LOGIN_RULE, REGISTER_RULE, check_rate_limit
+from services.ratelimit import (
+    LOGIN_RULE,
+    PORTAL_LINK_RULE,
+    REGISTER_RULE,
+    check_rate_limit,
+)
 from services.tls import build_ssl_context
 from settings_app.router import router as settings_router
 from tasks_app.portal import router as portal_router
@@ -113,8 +119,26 @@ async def request_id_middleware(request: Request, call_next):
 _RATE_LIMITED_PATHS = {
     "/auth/login": LOGIN_RULE,
     "/auth/register": REGISTER_RULE,
-    "/auth/portal-link": REGISTER_RULE,
+    "/auth/portal-link": PORTAL_LINK_RULE,
 }
+
+
+def _client_ip(request: Request) -> str:
+    """IP клиента с учётом обратного прокси (Traefik).
+
+    В production api доступен только через сеть Traefik, и
+    `request.client.host` — это IP контейнера прокси: один на всех
+    пользователей. Без реального IP общий лимит быстро блокировал вход
+    всем подряд. Traefik проставляет X-Real-Ip и X-Forwarded-For.
+    """
+    real_ip = (request.headers.get("x-real-ip") or "").strip()
+    if real_ip:
+        return real_ip
+    forwarded = request.headers.get("x-forwarded-for") or ""
+    first = forwarded.split(",")[0].strip()
+    if first:
+        return first
+    return request.client.host if request.client else "unknown"
 
 
 @app.middleware("http")
@@ -123,7 +147,7 @@ async def rate_limit_middleware(request: Request, call_next):
     if rule is None:
         return await call_next(request)
 
-    client = request.client.host if request.client else "unknown"
+    client = _client_ip(request)
     # app.state.redis отсутствует, если lifespan не выполнялся (тесты
     # с ASGITransport) — тогда check_rate_limit уйдёт в локальный fallback.
     redis = getattr(request.app.state, "redis", None)
@@ -151,6 +175,7 @@ app.include_router(settings_router)
 app.include_router(bot_router)
 app.include_router(webhook_router)
 app.include_router(tasks_router)
+app.include_router(kanban_router)
 app.include_router(ws_router)
 app.include_router(portal_router)
 

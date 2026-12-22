@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool, StaticPool
 
+import kanban_app.models  # noqa: F401
 import max_integration.models  # noqa: F401
 import settings_app.models  # noqa: F401
 import tasks_app.models  # noqa: F401

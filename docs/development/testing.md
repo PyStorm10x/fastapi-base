@@ -114,22 +114,24 @@ await worker.process_voice(ctx, 1)
   client.websocket_connect(f"/ws/tasks?token={token}")` — синхронный тест с
   временной SQLite-БД (`tmp_path`), токен создаётся
   `create_access_token("1", 60)`.
-- `tests/test_tasks.py:166–179`: напрямую `ConnectionManager` с
-  `_FakeWebSocket` — проверка изоляции между пользователями.
+- `tests/test_tasks.py` (`test_websocket_isolated_between_users`): напрямую
+  `ConnectionManager` с `_FakeWebSocket` — проверка изоляции между
+  пользователями.
 
-## Покрытие: 280 passed, 1 skipped (281 тест)
+## Покрытие: 289 passed, 1 skipped (290 тестов)
 
 | Файл | Кол-во | Что покрыто |
 |---|---|---|
 | `tests/test_auth.py` | 7 | Регистрация 201/409, логин 200/401, `/auth/me` 200/401 (без токена, битый токен) |
 | `tests/test_settings.py` | 14+ | `PUT /settings/max` (валидация, 400, 503, повторный PUT, изоляция пользователей), `GET` скрывает секреты, `encrypt/decrypt` roundtrip, `GET/PUT /settings/template` (`task_finance` по умолчанию, 422 для скрытых `task`/`finance`), `GET/PUT /settings/prompts` (дефолты, валидация лимитов, изоляция) |
-| `tests/test_tasks.py` | 9+ | CRUD задач, изоляция (чтение/изменение), физическое удаление (404 после DELETE), WS `task_created`, изоляция WS, `DELETE /tasks/{id}/finance/{index}` (пересчёт, удаление `finance`, сохранение `task_finance`) |
+| `tests/test_tasks.py` | 12+ | CRUD задач, изоляция (чтение/изменение), физическое удаление (404 после DELETE), WS `task_created`, изоляция WS, `DELETE /tasks/{id}/finance/{index}` (пересчёт, удаление `finance`, сохранение `task_finance`), `PATCH /tasks/{id}/finance/{index}` (частичное редактирование, валидация, 404/422, изоляция, пересчёт `title`) |
+| `tests/test_kanban.py` | 5 | `/kanban` (401 без токена, колонки по умолчанию, CRUD карточек, переиндексация при перемещении, переименование колонок, валидация 422, изоляция пользователей, каскадное удаление карточек аккаунта) |
 | `tests/test_stimul.py` | 14 | `GET /tasks/stimul` (401, пустой аккаунт, задачи + финансы, LLM-промпт дворецкого с ограничением 3 абзацев, fallback при ошибке LLM), `GET /tasks/advice` (401, пустой аккаунт, задачи + финансы, LLM-промпт коуча), `build_stimul_text`/`build_advice_text`, пользовательские промпты и лимиты символов (`stimul_max_chars`, `advice_max_chars`) |
 | `tests/test_extraction_templates.py` | 15+ | Реестр 6 шаблонов, JSON-схемы, дедупликация `FinanceItem`, маппинг `task_finance` (задача/финансы/оба), воркер по шаблонам, пропуск дубля чека по `file_id`/`transcript` |
 | `tests/test_webhook.py` | 11 | 403 (нет/неверный секрет, неактивный бот), 404 (нет бота), 400 (невалидный JSON), валидный голос → запись + `enqueue_job`, дубликат → одна `voice_messages`, 503 при `arq_pool=None` + повтор, лимит 10 МБ, игнор текста и чужого `update_type` |
 | `tests/test_stt_llm.py` | 12 | Stub детерминирован, `is_retryable`, `FallbackProvider`, `process_voice` (создание задачи и ответ), идемпотентность, `STTUnavailable`, LLM 5xx ×3 → `failed`, `LLMInvalidResponse` → повтор и успех, `GigaChatClient.generate` (промпты + temperature), секреты не в логах, `MaxClient` использует `Authorization` и не `access_token`, сквозной дубль webhook+воркер |
 | `tests/test_worker_events.py` | 6 | `PUBLISH → subscriber → publish_local`, subscriber переживает ошибку Redis, дубликат webhook с существующей задачей не ставит в очередь, Redis недоступен в webhook → всё равно enqueue, graceful shutdown без ошибок, `JsonFormatter` + `request_id` |
-| `tests/test_bot_accounts.py` | 21+ | Общий MAX-бот: проверка секрета (403/404), `bot_started`/`/start` → аккаунт + логин/пароль + кнопка-ссылка + `display_name` из MAX, повторный `/start` без дубля, вход по логину/паролю, `POST /auth/portal-link` и запрет ссылки как Bearer, `/portal/enter`, `/delete` с подтверждением и каскадным удалением, `/reset_password`, `/stimul` и callback `stimul`, `/tasks` и callback `tasks` (сортировка от старых к новым, формат строки), `/about` и callback `about`, кнопка «Задачи» вместо «Аккаунт», текст без регистрации, голосовое → `enqueue_job`, ошибка отправки не роняет webhook, групповой чат игнорируется, `setup_global_bot` (webhook + меню с `tasks`/`about`), выбор общего токена в воркере |
+| `tests/test_bot_accounts.py` | 23+ | Общий MAX-бот: проверка секрета (403/404), `bot_started`/`/start` → аккаунт + логин/пароль + кнопка-ссылка + `display_name` из MAX, повторный `/start` без дубля, вход по логину/паролю, `POST /auth/portal-link` (повторный обмен ссылки не блокируется лимитом регистрации, rate limit учитывает `X-Real-Ip` за прокси) и запрет ссылки как Bearer, `/portal/enter`, `/delete` с подтверждением и каскадным удалением, `/reset_password`, `/stimul` и callback `stimul`, `/tasks` и callback `tasks` (сортировка от старых к новым, формат строки), `/about` и callback `about`, кнопка «Задачи» вместо «Аккаунт», текст без регистрации, голосовое → `enqueue_job`, ошибка отправки не роняет webhook, групповой чат игнорируется, `setup_global_bot` (webhook + меню с `tasks`/`about`), выбор общего токена в воркере |
 | `tests/test_portal_ui.py` | 5 | Страницы `/portal`, `/portal/tasks`, `/login`, `/register`, `/portal/enter` (редирект на `/portal#tasks`); статика `/static/css/app.css`, `/static/js/portal.js`, `/static/js/auth.js`; диалог «Дать совет» и дневная тема по умолчанию |
 | `tests/conftest.py` | — | Фикстуры (`test_fernet_key` — не тест, а autouse-фикстура) |
 

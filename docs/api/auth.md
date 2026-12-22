@@ -10,7 +10,10 @@
 ## Аутентификация
 
 - `/auth/register`, `/auth/login`, `/auth/portal-link` — публичные
-  (`/auth/login` и `/auth/portal-link` под rate limit по IP).
+  (`/auth/login` — 10/мин, `/auth/register` — 5/час, `/auth/portal-link` —
+  60/мин на реальный IP клиента: учитываются `X-Real-Ip` / первый адрес
+  `X-Forwarded-For`, которые проставляет Traefik; см.
+  `main.py::_client_ip`, `services/ratelimit.py`).
 - `/auth/me` — `Authorization: Bearer <access_token>`.
 
 ## Эндпоинты
@@ -143,6 +146,13 @@ curl -X POST http://localhost:8000/auth/login \
 |---|---|---|
 | 401 | Битый/просроченный токен, `purpose` не тот, аккаунт не найден или не из бота | `{"detail": "Invalid or expired portal link"}` |
 | 422 | Пустой `token` | `{"detail": [...]}` |
+| 429 | Превышен лимит 60 запросов/мин на IP клиента | `{"detail": "Too many requests"}` |
+
+Обмен идемпотентен (один и тот же токен можно открывать повторно до истечения
+`PORTAL_LINK_EXPIRE_MINUTES`), поэтому отдельный жёсткий лимит не нужен:
+ссылка защищена подписью JWT. Страница `/portal/enter` различает `429` и
+`401/403` и показывает соответствующий текст («Слишком много попыток…» или
+«Ссылка устарела…»).
 
 Страница `/portal/enter?token=...` (`templates/portal_enter.html`) сама
 вызывает этот эндпоинт, сохраняет `access_token` в `localStorage` и

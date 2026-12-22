@@ -3,7 +3,7 @@
 ## TL;DR
 
 Всё приложение отдаётся одним FastAPI-процессом (`main.py`): JSON REST API
-(`/auth`, `/tasks`, `/settings`), публичные webhook'и MAX
+(`/auth`, `/tasks`, `/kanban`, `/settings`), публичные webhook'и MAX
 (`/webhooks/max` для общего бота и `/webhooks/max/{user_id}` для своего),
 WebSocket (`/ws/tasks`), HTML-страницы портала (`/login`, `/register`,
 `/portal/enter`, `/portal`) и статику (`/static`). REST и портал используют Bearer JWT,
@@ -34,6 +34,7 @@ flowchart LR
         T_GET["GET /tasks/{task_id}"]
         T_PATCH["PATCH /tasks/{task_id}"]
         T_DEL["DELETE /tasks/{task_id}"]
+        KANBAN["/kanban*"]
         S_GET["GET /settings/max"]
         S_PUT["PUT /settings/max"]
         P_ITEMS["GET /portal/tasks/items"]
@@ -52,7 +53,7 @@ HTML-страницы портала (`/login`, `/register`, `/portal`, `/portal
 | Способ | Где используется | Как передаётся |
 |---|---|---|
 | Нет (public) | `GET /health`, `POST /auth/register`, `POST /auth/login`, `POST /auth/portal-link`, `GET /login`, `GET /register`, `GET /portal/enter`, `GET /portal`, `GET /portal/tasks`, `GET /static/*` | — |
-| Bearer JWT | `/auth/me`, `/tasks*`, `/settings/max`, `GET /portal/tasks/items` | `Authorization: Bearer <access_token>` |
+| Bearer JWT | `/auth/me`, `/tasks*`, `/kanban*`, `/settings/*`, `GET /portal/tasks/items` | `Authorization: Bearer <access_token>` |
 | Webhook secret | `POST /webhooks/max`, `POST /webhooks/max/{user_id}` | заголовок `X-Max-Bot-Api-Secret: <webhook_secret>` |
 | Query JWT | `WS /ws/tasks` | `?token=<access_token>` |
 
@@ -115,7 +116,7 @@ HS256, payload `{"sub": "<user_id>", "exp": ...}`, время жизни —
 |---|---|---|
 | `GET /login` | нет | `templates/login.html` (форма входа, JS шлёт `POST /auth/login` form-data, кладёт `access_token` в `localStorage`) |
 | `GET /register` | нет | `templates/register.html` (форма регистрации, JS шлёт JSON `POST /auth/register`) |
-| `GET /portal` | нет на сервере (проверка токена в JS: редирект на `/login`) | `templates/portal.html` — оболочка портала (вкладки `#overview`, `#tasks`, `#finance`, `#settings`; данные грузятся из REST API) |
+| `GET /portal` | нет на сервере (проверка токена в JS: редирект на `/login`) | `templates/portal.html` — оболочка портала (вкладки `#overview`, `#tasks`, `#kanban`, `#finance`, `#settings`; данные грузятся из REST API) |
 | `GET /portal/tasks` | нет на сервере | то же `portal.html` (старый адрес открывает вкладку «Задачи») |
 | `GET /portal/tasks/items` | Bearer JWT | HTML-фрагмент списка задач текущего пользователя (`templates/tasks_items.html`), оставлен для совместимости и тестов |
 | `GET /static/*` | нет | CSS/JS портала: `static/css/app.css`, `static/js/portal.js`, `static/js/auth.js` |
@@ -127,8 +128,9 @@ HS256, payload `{"sub": "<user_id>", "exp": ...}`, время жизни —
 | Документ | Модуль |
 |---|---|
 | [auth.md](auth.md) | `/auth/register`, `/auth/login`, `/auth/me` |
-| [tasks.md](tasks.md) | `/tasks` CRUD |
-| [settings.md](settings.md) | `/settings/max` GET/PUT |
+| [tasks.md](tasks.md) | `/tasks` CRUD, `PATCH/DELETE /tasks/{id}/finance/{index}`, `/tasks/stimul`, `/tasks/advice` |
+| [kanban.md](kanban.md) | `/kanban` — доска, колонки и карточки |
+| [settings.md](settings.md) | `/settings/max`, `/settings/template`, `/settings/prompts` GET/PUT |
 | [webhooks.md](webhooks.md) | `/webhooks/max/{user_id}` |
 | [websocket.md](websocket.md) | `/ws/tasks?token=<jwt>` |
 

@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 # Модели должны быть импортированы до чтения Base.metadata, иначе
 # autogenerate/check видят пустую схему и предлагают удалить все таблицы.
+import kanban_app.models  # noqa: F401
 import max_integration.models  # noqa: F401
 import settings_app.models  # noqa: F401
 import tasks_app.models  # noqa: F401

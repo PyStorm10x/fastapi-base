@@ -69,6 +69,8 @@
 | **JSON-schema response_format** | Параметр запроса к GigaChat `response_format={"type": "json_schema", ...}`, заставляющий модель вернуть JSON по заданной схеме. Плюс `temperature=0` для стабильности. См. [ADR-0014](adr/0014-gigachat-json-schema.md). |
 | **MaxClient** | HTTP-клиент MAX Bot API (`max_integration/client.py`): `get_me`, `set_webhook`, `delete_webhook`, `send_message`, `get_file`. В тестах подменяется `FakeMaxClient`. |
 | **Jinja2 и портал на ванильном JS** | Jinja2 рендерит HTML-каркасы портала (`templates/`), а `static/js/portal.js` и `static/css/app.css` реализуют вкладки, дизайн-систему и работу с REST/WebSocket без сборки и CDN. См. [ADR-0011](adr/0011-jinja2-htmx-no-spa.md). |
+| **Канбан-доска** | Вкладка портала «Канбан» — отдельный от задач инструмент: 4 фиксированные колонки (`backlog`, `in_progress`, `review`, `done`) с пользовательскими названиями (`users.kanban_columns`) и карточки `kanban_cards`. API `/kanban*`, WS-событие `kanban_updated`. См. [api/kanban.md](api/kanban.md). |
+| **KanbanCard** | Модель `kanban_app/models.py`: карточка доски (`id`, `user_id`, `title`, `description`, `column`, `position`, `created_at`, `updated_at`), не связана с `Task`. |
 | **Traefik и acme.json** | Traefik — существующий reverse-proxy на сервере, получающий TLS-сертификаты Let's Encrypt; наш `api` подключается к его сети `web` и размечен метками в `deploy/docker-compose.yml`. Сертификаты хранятся в файле `acme.json`, которому на Linux нужны права `600`. См. [operations/deployment.md](operations/deployment.md). |
 
 ## Шаблоны извлечения (extraction templates)

@@ -336,6 +336,46 @@ async def test_portal_link_rejects_invalid_token(client, fake_max):
     assert response.status_code == 401
 
 
+async def test_portal_link_exchange_is_not_blocked_by_register_limit(
+    client, fake_max, global_bot
+):
+    """Ссылку можно открывать несколько раз: обмен не упирается в 5/час."""
+    await client.post("/webhooks/max", json=_bot_started(), headers=_headers())
+    link = _extract_link(fake_max.messages[0]["buttons"])
+    link_token = link.split("token=", 1)[1]
+    for _ in range(7):
+        response = await client.post("/auth/portal-link", json={"token": link_token})
+        assert response.status_code == 200
+
+
+async def test_rate_limit_uses_real_ip_from_proxy(client, monkeypatch):
+    """За Traefik все запросы идут с IP прокси — лимит должен быть по клиенту."""
+    from main import _RATE_LIMITED_PATHS
+    from services.ratelimit import RateRule
+
+    monkeypatch.setitem(
+        _RATE_LIMITED_PATHS,
+        "/auth/portal-link",
+        RateRule(prefix="rl:test_proxy", limit=2, window=60),
+    )
+    headers_a = {"X-Real-Ip": "203.0.113.10"}
+    for _ in range(2):
+        response = await client.post(
+            "/auth/portal-link", json={"token": "bad"}, headers=headers_a
+        )
+        assert response.status_code == 401
+    blocked = await client.post(
+        "/auth/portal-link", json={"token": "bad"}, headers=headers_a
+    )
+    assert blocked.status_code == 429
+    other = await client.post(
+        "/auth/portal-link",
+        json={"token": "bad"},
+        headers={"X-Real-Ip": "203.0.113.11"},
+    )
+    assert other.status_code == 401
+
+
 async def test_portal_enter_page_served(client, fake_max):
     response = await client.get("/portal/enter?token=abc")
     assert response.status_code == 200

@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, Integer, String, Text
+from sqlalchemy import JSON, DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from shared import Base
@@ -44,6 +44,13 @@ class User(Base):
         default=2000,
         server_default="2000",
         nullable=False,
+    )
+    # Пользовательские названия колонок канбан-доски (4 ключа). None —
+    # используются названия по умолчанию.
+    kanban_columns: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+        default=None,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

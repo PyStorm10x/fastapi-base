@@ -1,6 +1,6 @@
 /* ==========================================================================
    Слово в дело — портал (SPA на ванильном JS поверх REST API + WebSocket)
-   Вкладки: #overview, #tasks, #finance, #settings
+   Вкладки: #overview, #tasks, #kanban, #finance, #settings
    ========================================================================== */
 (function () {
   "use strict";
@@ -11,7 +11,7 @@
     return;
   }
 
-  var TABS = ["overview", "tasks", "finance", "settings"];
+  var TABS = ["overview", "tasks", "kanban", "finance", "settings"];
   var TAB_META = {
     overview: {
       title: "Обзор",
@@ -20,6 +20,10 @@
     tasks: {
       title: "Задачи",
       subtitle: "Всё, что вы наговорили, написали или добавили вручную",
+    },
+    kanban: {
+      title: "Канбан",
+      subtitle: "Гибкая доска планирования — не связана с задачами",
     },
     finance: {
       title: "Финансы",
@@ -36,6 +40,8 @@
       '<path d="M3 13h8V3H3zM13 21h8V11h-8zM13 3v6h8V3zM3 21h8v-6H3z"/>',
     tasks:
       '<path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>',
+    kanban:
+      '<rect x="3" y="3" width="5" height="18" rx="1"></rect><rect x="10" y="3" width="5" height="12" rx="1"></rect><rect x="17" y="3" width="4" height="16" rx="1"></rect>',
     finance:
       '<path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"></path><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"></path><path d="M18 12a2 2 0 0 0 0 4h4v-4z"></path>',
     settings:
@@ -85,6 +91,7 @@
     info:
       '<circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4M12 8h.01"></path>',
     arrowRight: '<path d="M5 12h14M12 5l7 7-7 7"></path>',
+    arrowLeft: '<path d="M19 12H5M12 19l-7-7 7-7"></path>',
     bolt: '<path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"></path>',
     bulb:
       '<path d="M9 18h6"></path><path d="M10 22h4"></path><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"></path>',
@@ -189,6 +196,7 @@
     maxSettingsLoaded: false,
     prompts: null,
     promptsLoaded: false,
+    kanban: { columns: [], cards: [] },
     loading: true,
     search: "",
     statusFilter: "all",
@@ -197,11 +205,18 @@
     wsRetry: 0,
     reloadTimer: null,
     pendingDelete: null,
+    dragCardId: null,
   };
 
   var view = document.getElementById("view");
   var dialog = document.getElementById("task-dialog");
   var taskForm = document.getElementById("task-form");
+  var financeDialog = document.getElementById("finance-dialog");
+  var financeForm = document.getElementById("finance-form");
+  var kanbanDialog = document.getElementById("kanban-dialog");
+  var kanbanForm = document.getElementById("kanban-form");
+  var kanbanColumnsDialog = document.getElementById("kanban-columns-dialog");
+  var kanbanColumnsForm = document.getElementById("kanban-columns-form");
   var confirmDialog = document.getElementById("confirm-dialog");
   var stimulDialog = document.getElementById("stimul-dialog");
   var stimulText = document.getElementById("stimul-text");
@@ -312,6 +327,13 @@
 
   function formatDateTime(value) {
     return formatDate(value, true);
+  }
+
+  function toLocalInputValue(value) {
+    var date = parseDate(value);
+    if (!date) return "";
+    var local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0, 16);
   }
 
   function formatNumber(value) {
@@ -437,11 +459,13 @@
         api("/tasks?limit=200"),
         api("/auth/me"),
         api("/settings/template"),
+        api("/kanban"),
       ]);
       state.tasks = results[0].items || [];
       state.total = results[0].total || state.tasks.length;
       state.user = results[1];
       state.template = results[2];
+      state.kanban = results[3] || { columns: [], cards: [] };
       state.loading = false;
       renderUser();
       render();
@@ -1127,6 +1151,149 @@
     );
   }
 
+  /* ---------- Вкладка «Канбан» ---------- */
+
+  function kanbanColumns() {
+    var columns = (state.kanban && state.kanban.columns) || [];
+    if (columns.length) return columns;
+    return [
+      { key: "backlog", title: "Бэклог" },
+      { key: "in_progress", title: "В работе" },
+      { key: "review", title: "На проверке" },
+      { key: "done", title: "Готово" },
+    ];
+  }
+
+  function kanbanCards() {
+    return (state.kanban && state.kanban.cards) || [];
+  }
+
+  function findKanbanCard(id) {
+    var cards = kanbanCards();
+    for (var i = 0; i < cards.length; i += 1) {
+      if (cards[i].id === id) return cards[i];
+    }
+    return null;
+  }
+
+  function kanbanCardsByColumn(key) {
+    return kanbanCards()
+      .filter(function (card) {
+        return card.column === key;
+      })
+      .sort(function (a, b) {
+        return a.position - b.position || a.id - b.id;
+      });
+  }
+
+  function renderKanbanCard(card) {
+    return (
+      '<article class="kanban-card" draggable="true" data-card-id="' +
+      card.id +
+      '" data-column="' +
+      esc(card.column) +
+      '">' +
+      '<div class="kanban-card-head">' +
+      '<div class="kanban-card-title">' +
+      esc(card.title) +
+      "</div>" +
+      '<div class="kanban-card-actions">' +
+      '<button class="btn btn-icon btn-icon-sm" type="button" data-action="edit-kanban" data-id="' +
+      card.id +
+      '" aria-label="Редактировать карточку" title="Редактировать">' +
+      icon("edit") +
+      "</button>" +
+      '<button class="btn btn-icon btn-icon-sm btn-icon-danger" type="button" data-action="delete-kanban" data-id="' +
+      card.id +
+      '" aria-label="Удалить карточку" title="Удалить">' +
+      icon("trash") +
+      "</button>" +
+      "</div>" +
+      "</div>" +
+      (card.description
+        ? '<p class="kanban-card-desc">' + esc(card.description) + "</p>"
+        : "") +
+      '<div class="kanban-card-foot">' +
+      '<button class="btn btn-icon btn-icon-sm kanban-move" type="button" data-action="kanban-move" data-id="' +
+      card.id +
+      '" data-direction="-1" aria-label="В предыдущую колонку" title="В предыдущую колонку">' +
+      icon("arrowLeft") +
+      "</button>" +
+      '<button class="btn btn-icon btn-icon-sm kanban-move" type="button" data-action="kanban-move" data-id="' +
+      card.id +
+      '" data-direction="1" aria-label="В следующую колонку" title="В следующую колонку">' +
+      icon("arrowRight") +
+      "</button>" +
+      "</div>" +
+      "</article>"
+    );
+  }
+
+  function renderKanban() {
+    var columns = kanbanColumns();
+    var totalCards = kanbanCards().length;
+    var columnsHtml = columns
+      .map(function (column) {
+        var cards = kanbanCardsByColumn(column.key);
+        var cardsHtml = cards.length
+          ? cards
+              .map(function (card) {
+                return renderKanbanCard(card);
+              })
+              .join("")
+          : '<div class="kanban-empty">Перетащите карточку сюда или добавьте новую</div>';
+        return (
+          '<section class="kanban-column" data-column="' +
+          esc(column.key) +
+          '">' +
+          '<header class="kanban-column-head">' +
+          '<div class="kanban-column-title">' +
+          esc(column.title) +
+          ' <span class="kanban-count">' +
+          cards.length +
+          "</span></div>" +
+          '<button class="btn btn-icon btn-icon-sm" type="button" data-action="add-kanban" data-column="' +
+          esc(column.key) +
+          '" aria-label="Добавить карточку в колонку" title="Добавить карточку">' +
+          icon("plus") +
+          "</button>" +
+          "</header>" +
+          '<div class="kanban-cards" data-column="' +
+          esc(column.key) +
+          '">' +
+          cardsHtml +
+          "</div>" +
+          "</section>"
+        );
+      })
+      .join("");
+
+    return (
+      '<div class="card toolbar kanban-toolbar">' +
+      '<div class="kanban-toolbar-info">' +
+      '<div class="card-title">Канбан-доска</div>' +
+      '<div class="card-subtitle">' +
+      totalCards +
+      " " +
+      plural(totalCards, "карточка", "карточки", "карточек") +
+      " · перетаскивайте карточки между колонками или используйте стрелки</div>" +
+      "</div>" +
+      '<div class="toolbar-spacer"></div>' +
+      '<button class="btn btn-secondary" type="button" data-action="kanban-columns">' +
+      icon("settings") +
+      "Колонки</button>" +
+      '<button class="btn btn-primary" type="button" data-action="add-kanban" data-column="' +
+      esc(columns[0].key) +
+      '">' +
+      icon("plus") +
+      "Новая карточка</button>" +
+      "</div>" +
+      '<div class="kanban-board">' +
+      columnsHtml +
+      "</div>"
+    );
+  }
+
   /* ---------- Вкладка «Финансы» ---------- */
 
   function renderFinance() {
@@ -1201,6 +1368,13 @@
               esc(formatMoney(item.amount, item.currency)) +
               "</td>" +
               '<td class="table-actions">' +
+              '<button class="btn btn-icon" type="button" data-action="edit-finance" data-task-id="' +
+              item.taskId +
+              '" data-index="' +
+              item.index +
+              '" aria-label="Редактировать операцию" title="Редактировать операцию">' +
+              icon("edit") +
+              "</button>" +
               '<button class="btn btn-icon btn-icon-danger" type="button" data-action="delete-finance" data-task-id="' +
               item.taskId +
               '" data-index="' +
@@ -1431,6 +1605,7 @@
     }
     if (state.tab === "overview") view.innerHTML = renderOverview();
     else if (state.tab === "tasks") view.innerHTML = renderTasks();
+    else if (state.tab === "kanban") view.innerHTML = renderKanban();
     else if (state.tab === "finance") view.innerHTML = renderFinance();
     else view.innerHTML = renderSettings();
 
@@ -1535,6 +1710,381 @@
     }
   }
 
+  /* ---------- Диалог финансовой операции ---------- */
+
+  function openFinanceDialog(taskId, index) {
+    if (!financeDialog || !financeForm) return;
+    var entry = null;
+    var entries = financeEntries();
+    for (var i = 0; i < entries.length; i += 1) {
+      if (entries[i].taskId === taskId && entries[i].index === index) {
+        entry = entries[i];
+        break;
+      }
+    }
+    if (!entry) return;
+    var errorEl = document.getElementById("finance-error");
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.classList.remove("is-visible");
+    }
+    financeForm.reset();
+    financeForm.task_id.value = taskId;
+    financeForm.item_index.value = index;
+    financeForm.entry_type.value = entry.entry_type;
+    financeForm.amount.value = entry.amount;
+    financeForm.currency.value = entry.currency || "RUB";
+    financeForm.category.value = entry.category || "";
+    financeForm.vendor.value = entry.vendor || "";
+    financeForm.description.value = entry.description || "";
+    financeForm.payment_method.value = entry.payment_method || "";
+    financeForm.occurred_at.value = toLocalInputValue(entry.occurred_at);
+    financeDialog.showModal();
+    setTimeout(function () {
+      financeForm.amount.focus();
+    }, 40);
+  }
+
+  function closeFinanceDialog() {
+    if (financeDialog && financeDialog.open) financeDialog.close();
+  }
+
+  async function submitFinanceForm(event) {
+    event.preventDefault();
+    var form = event.target;
+    var errorEl = document.getElementById("finance-error");
+    var submit = document.getElementById("finance-submit");
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.classList.remove("is-visible");
+    }
+    var amount = parseFloat(String(form.amount.value).replace(",", "."));
+    if (isNaN(amount) || amount < 0) {
+      if (errorEl) {
+        errorEl.textContent = "Укажите сумму числом (0 или больше)";
+        errorEl.classList.add("is-visible");
+      }
+      return;
+    }
+    var dateValue = form.occurred_at.value;
+    var payload = {
+      entry_type: form.entry_type.value,
+      amount: amount,
+      currency: (form.currency.value.trim() || "RUB").toUpperCase(),
+      category: form.category.value.trim() || null,
+      vendor: form.vendor.value.trim() || null,
+      description: form.description.value.trim() || null,
+      payment_method: form.payment_method.value || null,
+      occurred_at: dateValue ? new Date(dateValue).toISOString() : null,
+    };
+    if (submit) submit.setAttribute("aria-busy", "true");
+    try {
+      var updated = await api(
+        "/tasks/" + form.task_id.value + "/finance/" + form.item_index.value,
+        { method: "PATCH", body: JSON.stringify(payload) }
+      );
+      var idx = state.tasks.findIndex(function (t) {
+        return t.id === updated.id;
+      });
+      if (idx !== -1) state.tasks[idx] = updated;
+      closeFinanceDialog();
+      render();
+      toast("Операция обновлена", "success");
+      await loadAll(true);
+    } catch (err) {
+      if (errorEl) {
+        errorEl.textContent = err.message || "Не удалось сохранить операцию";
+        errorEl.classList.add("is-visible");
+      }
+    } finally {
+      if (submit) submit.removeAttribute("aria-busy");
+    }
+  }
+
+  /* ---------- Диалоги канбана ---------- */
+
+  function fillKanbanColumnOptions(selected) {
+    var select = document.getElementById("kanban-column");
+    if (!select) return;
+    select.innerHTML = kanbanColumns()
+      .map(function (column) {
+        return (
+          '<option value="' +
+          esc(column.key) +
+          '"' +
+          (column.key === selected ? " selected" : "") +
+          ">" +
+          esc(column.title) +
+          "</option>"
+        );
+      })
+      .join("");
+  }
+
+  function openKanbanDialog(card, columnKey) {
+    if (!kanbanDialog || !kanbanForm) return;
+    var titleEl = document.getElementById("kanban-dialog-title");
+    var errorEl = document.getElementById("kanban-error");
+    kanbanForm.reset();
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.classList.remove("is-visible");
+    }
+    if (card) {
+      if (titleEl) titleEl.textContent = "Редактировать карточку";
+      kanbanForm.id.value = card.id;
+      kanbanForm.title.value = card.title || "";
+      kanbanForm.description.value = card.description || "";
+      fillKanbanColumnOptions(card.column);
+    } else {
+      if (titleEl) titleEl.textContent = "Новая карточка";
+      kanbanForm.id.value = "";
+      fillKanbanColumnOptions(columnKey || kanbanColumns()[0].key);
+    }
+    kanbanDialog.showModal();
+    setTimeout(function () {
+      kanbanForm.title.focus();
+    }, 40);
+  }
+
+  function closeKanbanDialog() {
+    if (kanbanDialog && kanbanDialog.open) kanbanDialog.close();
+  }
+
+  async function submitKanbanForm(event) {
+    event.preventDefault();
+    var form = event.target;
+    var errorEl = document.getElementById("kanban-error");
+    var submit = document.getElementById("kanban-submit");
+    if (errorEl) {
+      errorEl.textContent = "";
+      errorEl.classList.remove("is-visible");
+    }
+    var title = form.title.value.trim();
+    if (!title) {
+      if (errorEl) {
+        errorEl.textContent = "Введите название карточки";
+        errorEl.classList.add("is-visible");
+      }
+      return;
+    }
+    var id = form.id.value;
+    var payload = {
+      title: title,
+      description: form.description.value.trim() || null,
+      column: form.column.value,
+    };
+    if (submit) submit.setAttribute("aria-busy", "true");
+    try {
+      if (id) {
+        await api("/kanban/cards/" + id, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+        toast("Карточка обновлена", "success");
+      } else {
+        await api("/kanban/cards", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        toast("Карточка добавлена", "success");
+      }
+      closeKanbanDialog();
+      await loadAll(true);
+    } catch (err) {
+      if (errorEl) {
+        errorEl.textContent = err.message || "Не удалось сохранить карточку";
+        errorEl.classList.add("is-visible");
+      }
+    } finally {
+      if (submit) submit.removeAttribute("aria-busy");
+    }
+  }
+
+  function openKanbanColumnsDialog() {
+    if (!kanbanColumnsDialog) return;
+    var container = document.getElementById("kanban-columns-fields");
+    if (!container) return;
+    container.innerHTML = kanbanColumns()
+      .map(function (column, index) {
+        return (
+          '<label class="field"><span>Колонка ' +
+          (index + 1) +
+          "</span>" +
+          '<input class="input" type="text" name="col_' +
+          esc(column.key) +
+          '" maxlength="60" value="' +
+          esc(column.title) +
+          '" required></label>'
+        );
+      })
+      .join("");
+    kanbanColumnsDialog.showModal();
+  }
+
+  function closeKanbanColumnsDialog() {
+    if (kanbanColumnsDialog && kanbanColumnsDialog.open) {
+      kanbanColumnsDialog.close();
+    }
+  }
+
+  async function submitKanbanColumnsForm(event) {
+    event.preventDefault();
+    var form = event.target;
+    var columns = kanbanColumns();
+    var payload = {};
+    for (var i = 0; i < columns.length; i += 1) {
+      var key = columns[i].key;
+      var input = form["col_" + key];
+      var value = input ? input.value.trim() : "";
+      if (!value) {
+        toast("Название колонки не может быть пустым", "error");
+        return;
+      }
+      payload[key] = value;
+    }
+    var submit = document.getElementById("kanban-columns-submit");
+    if (submit) submit.setAttribute("aria-busy", "true");
+    try {
+      var board = await api("/kanban/columns", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      state.kanban = board || state.kanban;
+      closeKanbanColumnsDialog();
+      render();
+      toast("Колонки обновлены", "success");
+    } catch (err) {
+      handleError(err);
+    } finally {
+      if (submit) submit.removeAttribute("aria-busy");
+    }
+  }
+
+  async function moveKanbanCard(id, direction) {
+    var card = findKanbanCard(id);
+    if (!card) return;
+    var columns = kanbanColumns();
+    var currentIndex = -1;
+    for (var i = 0; i < columns.length; i += 1) {
+      if (columns[i].key === card.column) {
+        currentIndex = i;
+        break;
+      }
+    }
+    var nextIndex = currentIndex + direction;
+    if (currentIndex === -1 || nextIndex < 0 || nextIndex >= columns.length) {
+      return;
+    }
+    try {
+      await api("/kanban/cards/" + id, {
+        method: "PATCH",
+        body: JSON.stringify({ column: columns[nextIndex].key }),
+      });
+      await loadAll(true);
+    } catch (err) {
+      handleError(err);
+    }
+  }
+
+  function askDeleteKanban(id) {
+    var card = findKanbanCard(id);
+    if (!card) return;
+    state.pendingDelete = { type: "kanban", id: id };
+    setConfirmDialog(
+      "Удалить карточку?",
+      "Карточка «" + card.title + "» будет удалена безвозвратно. Продолжить?",
+      "Удалить карточку"
+    );
+    if (confirmDialog) confirmDialog.showModal();
+  }
+
+  /* ---------- Перетаскивание карточек ---------- */
+
+  function clearDropIndicators() {
+    if (!view) return;
+    var nodes = view.querySelectorAll(
+      ".kanban-column.is-drop-target, .kanban-card.drop-before, .kanban-card.drop-after"
+    );
+    for (var i = 0; i < nodes.length; i += 1) {
+      nodes[i].classList.remove(
+        "is-drop-target",
+        "drop-before",
+        "drop-after"
+      );
+    }
+  }
+
+  function onViewDragStart(event) {
+    var card = event.target.closest(".kanban-card");
+    if (!card) return;
+    state.dragCardId = Number(card.getAttribute("data-card-id"));
+    card.classList.add("is-dragging");
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", String(state.dragCardId));
+    }
+  }
+
+  function onViewDragEnd(event) {
+    var card = event.target.closest(".kanban-card");
+    if (card) card.classList.remove("is-dragging");
+    state.dragCardId = null;
+    clearDropIndicators();
+  }
+
+  function onViewDragOver(event) {
+    if (!state.dragCardId) return;
+    var column = event.target.closest(".kanban-column");
+    if (!column) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    clearDropIndicators();
+    column.classList.add("is-drop-target");
+    var card = event.target.closest(".kanban-card");
+    if (card && !card.classList.contains("is-dragging")) {
+      var rect = card.getBoundingClientRect();
+      var before = event.clientY < rect.top + rect.height / 2;
+      card.classList.add(before ? "drop-before" : "drop-after");
+    }
+  }
+
+  async function onViewDrop(event) {
+    if (!state.dragCardId) return;
+    var column = event.target.closest(".kanban-column");
+    if (!column) return;
+    event.preventDefault();
+    var cardId = state.dragCardId;
+    state.dragCardId = null;
+    var targetColumn = column.getAttribute("data-column");
+    var cardsEl = column.querySelector(".kanban-cards");
+    var cardEls = cardsEl
+      ? Array.prototype.slice.call(
+          cardsEl.querySelectorAll(".kanban-card:not(.is-dragging)")
+        )
+      : [];
+    var targetCard = event.target.closest(".kanban-card:not(.is-dragging)");
+    var position = cardEls.length;
+    if (targetCard) {
+      var index = cardEls.indexOf(targetCard);
+      if (index !== -1) {
+        var rect = targetCard.getBoundingClientRect();
+        position =
+          event.clientY < rect.top + rect.height / 2 ? index : index + 1;
+      }
+    }
+    clearDropIndicators();
+    try {
+      await api("/kanban/cards/" + cardId, {
+        method: "PATCH",
+        body: JSON.stringify({ column: targetColumn, position: position }),
+      });
+      await loadAll(true);
+    } catch (err) {
+      handleError(err);
+    }
+  }
+
   function setConfirmDialog(title, text, okLabel) {
     var titleEl = document.getElementById("confirm-title");
     var textEl = document.getElementById("confirm-text");
@@ -1589,6 +2139,18 @@
     if (confirmDialog && confirmDialog.open) confirmDialog.close();
     if (!pending) return;
     try {
+      if (pending.type === "kanban") {
+        await api("/kanban/cards/" + pending.id, { method: "DELETE" });
+        if (state.kanban && Array.isArray(state.kanban.cards)) {
+          state.kanban.cards = state.kanban.cards.filter(function (card) {
+            return card.id !== pending.id;
+          });
+        }
+        render();
+        toast("Карточка удалена", "success");
+        await loadAll(true);
+        return;
+      }
       if (pending.type === "finance") {
         var updated = await api(
           "/tasks/" + pending.taskId + "/finance/" + pending.index,
@@ -1799,6 +2361,22 @@
         Number(target.getAttribute("data-task-id")),
         Number(target.getAttribute("data-index"))
       );
+    } else if (action === "edit-finance") {
+      openFinanceDialog(
+        Number(target.getAttribute("data-task-id")),
+        Number(target.getAttribute("data-index"))
+      );
+    } else if (action === "add-kanban") {
+      openKanbanDialog(null, target.getAttribute("data-column"));
+    } else if (action === "edit-kanban") {
+      var kanbanCard = findKanbanCard(Number(id));
+      if (kanbanCard) openKanbanDialog(kanbanCard, null);
+    } else if (action === "delete-kanban") {
+      askDeleteKanban(Number(id));
+    } else if (action === "kanban-columns") {
+      openKanbanColumnsDialog();
+    } else if (action === "kanban-move") {
+      moveKanbanCard(Number(id), Number(target.getAttribute("data-direction")));
     } else if (action === "reset-prompt") {
       resetPrompt(target.getAttribute("data-prompt"));
     } else if (action === "toggle") {
@@ -1862,6 +2440,10 @@
     if (view) {
       view.addEventListener("click", onViewClick);
       view.addEventListener("input", onViewInput);
+      view.addEventListener("dragstart", onViewDragStart);
+      view.addEventListener("dragend", onViewDragEnd);
+      view.addEventListener("dragover", onViewDragOver);
+      view.addEventListener("drop", onViewDrop);
     }
 
     var addBtn = document.getElementById("add-task-btn");
@@ -1883,6 +2465,45 @@
     cancelBtns.forEach(function (btn) {
       if (btn) btn.addEventListener("click", closeTaskDialog);
     });
+
+    var financeCancelBtns = [
+      document.getElementById("finance-cancel"),
+      document.getElementById("finance-cancel-2"),
+    ];
+    financeCancelBtns.forEach(function (btn) {
+      if (btn) btn.addEventListener("click", closeFinanceDialog);
+    });
+    if (financeDialog) {
+      financeDialog.addEventListener("click", function (event) {
+        if (event.target === financeDialog) closeFinanceDialog();
+      });
+    }
+
+    var kanbanCancelBtns = [
+      document.getElementById("kanban-cancel"),
+      document.getElementById("kanban-cancel-2"),
+    ];
+    kanbanCancelBtns.forEach(function (btn) {
+      if (btn) btn.addEventListener("click", closeKanbanDialog);
+    });
+    if (kanbanDialog) {
+      kanbanDialog.addEventListener("click", function (event) {
+        if (event.target === kanbanDialog) closeKanbanDialog();
+      });
+    }
+
+    var columnsCancelBtns = [
+      document.getElementById("kanban-columns-cancel"),
+      document.getElementById("kanban-columns-cancel-2"),
+    ];
+    columnsCancelBtns.forEach(function (btn) {
+      if (btn) btn.addEventListener("click", closeKanbanColumnsDialog);
+    });
+    if (kanbanColumnsDialog) {
+      kanbanColumnsDialog.addEventListener("click", function (event) {
+        if (event.target === kanbanColumnsDialog) closeKanbanColumnsDialog();
+      });
+    }
 
     var confirmCancel = document.getElementById("confirm-cancel");
     if (confirmCancel) {
@@ -1946,6 +2567,12 @@
         submitMaxBotForm(event);
       } else if (event.target.id === "prompts-form") {
         submitPromptsForm(event);
+      } else if (event.target.id === "finance-form") {
+        submitFinanceForm(event);
+      } else if (event.target.id === "kanban-form") {
+        submitKanbanForm(event);
+      } else if (event.target.id === "kanban-columns-form") {
+        submitKanbanColumnsForm(event);
       }
     });
   }

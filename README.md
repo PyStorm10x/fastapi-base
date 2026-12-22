@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/python-3.12-blue" alt="Python 3.12">
   <img src="https://img.shields.io/badge/FastAPI-powered-brightgreen" alt="FastAPI">
   <img src="https://img.shields.io/badge/PostgreSQL-16-blue" alt="PostgreSQL 16">
-  <img src="https://img.shields.io/badge/tests-209%20passed%20%7C%201%20skipped-brightgreen" alt="Tests">
+  <img src="https://img.shields.io/badge/tests-289%20passed%20%7C%201%20skipped-brightgreen" alt="Tests">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="License MIT">
 </p>
 
@@ -31,7 +31,7 @@
 разные сегменты: отдел продаж, стройка/клининг, производство, ИП с финансовым
 учётом.
 
-FastAPI + SQLAlchemy 2.0 async + Alembic + ARQ + Redis + PostgreSQL, 280 тестов
+FastAPI + SQLAlchemy 2.0 async + Alembic + ARQ + Redis + PostgreSQL, 289 тестов
 (SQLite + PostgreSQL), CI на двух диалектах, деплой в Docker Compose за
 существующим Traefik (TLS).
 
@@ -44,6 +44,8 @@ FastAPI + SQLAlchemy 2.0 async + Alembic + ARQ + Redis + PostgreSQL, 280 тес�
   сканы PDF — через OCR (vision).
 - 🧩 **4 шаблона извлечения**: «Задачи и финансы» (задача, чек или всё
   сразу), CRM-активность, полевой отчёт, передача смены.
+- 📋 **Канбан-доска**: отдельный от задач инструмент планирования — 4 колонки
+  с настраиваемыми названиями, карточки с drag-and-drop (`/kanban`).
 - 🏢 **Мультитенантность**: свой MAX-бот у каждого пользователя
   (`UNIQUE(user_id)`), фильтрация всех запросов по JWT.
 - 🔁 **Идемпотентность**: дубликат webhook не создаёт дубль задачи
@@ -53,7 +55,7 @@ FastAPI + SQLAlchemy 2.0 async + Alembic + ARQ + Redis + PostgreSQL, 280 тес�
   секреты не в логах и не в API-ответах.
 - 🔁 **Retry с классификацией**: транзиентные (5xx/429/сеть) — 3 попытки
   с backoff; постоянные — сразу failed + `MSG_RETRY`.
-- 🧪 **280 тестов**, CI: `test-sqlite` (ruff + pytest) и `test-postgres`
+- 🧪 **289 тестов**, CI: `test-sqlite` (ruff + pytest) и `test-postgres`
   (PostgreSQL 16 + `TEST_DB_URL`).
 - 🐳 **Docker Compose** (`deploy/`: postgres, redis, api, arq-worker) за
   существующим Traefik с TLS от Let's Encrypt; CI публикует образ в Docker Hub
@@ -197,13 +199,13 @@ Docker Hub → SSH-деплой → Telegram-уведомление. Подро�
 | STT | GigaAM, SaluteSpeech, stub (fallback-цепочка) |
 | Vision | GigaChat Vision, Tesseract (lang=rus+eng), stub |
 | Документы | pypdf, python-docx, PyMuPDF (OCR-фолбэк), openpyxl |
-| Frontend | Jinja2 + ванильный JS/CSS (вкладки: обзор, задачи, финансы, настройки; тема по умолчанию дневная изумрудно-бежевая, ночная — «Матрица»; мобильная адаптация) |
+| Frontend | Jinja2 + ванильный JS/CSS (вкладки: обзор, задачи, канбан, финансы, настройки; тема по умолчанию дневная изумрудно-бежевая, ночная — «Матрица»; мобильная адаптация) |
 | Деплой | `deploy/docker-compose.yml` за существующим Traefik, multi-stage `deploy/Dockerfile`, GitHub Actions → Docker Hub |
 | Тесты и качество | pytest, pytest-asyncio, httpx.AsyncClient, SQLite + PostgreSQL; ruff, GitHub Actions (`test-sqlite`, `test-postgres`) |
 
 ## Тесты и качество
 
-- **280 passed, 1 skipped** (SQLite in-memory и PostgreSQL 16).
+- **289 passed, 1 skipped** (SQLite in-memory и PostgreSQL 16).
 - CI: `test-sqlite` (ruff + pytest) и `test-postgres` (сервисы postgres+redis,
   `TEST_DB_URL`).
 - Покрыто: auth/JWT, CRUD задач, изоляция пользователей, физическое удаление
@@ -217,9 +219,11 @@ Docker Hub → SSH-деплой → Telegram-уведомление. Подро�
   (регистрация/удаление по MAX `user_id`, `display_name` из MAX,
   ссылка-вход `/portal/enter` → вкладка «Задачи», меню команд,
   callback-кнопки, `/tasks`, `/about`, `/stimul`, `/advice`, меню только у
-  `/start`), портал (страницы, статика, вкладки, темы, удаление финансовых
-  операций, настройки промптов), дедупликация повторных чеков, Redis Pub/Sub,
-  graceful shutdown, structured logs.
+  `/start`, повторный обмен ссылки-входа без блокировки лимитом, IP клиента
+  за Traefik), портал (страницы, статика, вкладки, темы, редактирование и
+  удаление финансовых операций, настройки промптов), канбан (CRUD карточек,
+  колонки, перемещение, изоляция), дедупликация повторных чеков, Redis
+  Pub/Sub, graceful shutdown, structured logs.
 - В тестах используются `dependency_overrides`, `FakeMaxClient` / `FakePool` /
   `FakeRedis` / stub-провайдеры, `httpx.MockTransport` и `caplog` (секреты и
   транскрипты не попадают в логи) — подробнее в
@@ -240,8 +244,8 @@ TEST_DB_URL=postgresql+asyncpg://app:app@localhost:5432/app_test pytest tests -q
 - [docs/guides/](docs/guides/) — 10 deep-dive guides (MAX, GigaChat, ARQ,
   WebSocket, идемпотентность, мультитенантность, request_id, STT,
   extraction templates, media + finance)
-- [docs/api/](docs/api/) — 6 файлов (5 документов: auth, tasks, settings,
-  webhooks, websocket + README)
+- [docs/api/](docs/api/) — 7 файлов (6 документов: auth, tasks, kanban,
+  settings, webhooks, websocket + README)
 - [docs/development/](docs/development/) — 4 файла (setup, testing, code-style,
   adding-feature)
 - [docs/operations/](docs/operations/) — 5 файлов (deployment, monitoring,

@@ -184,7 +184,9 @@ else:  # voice (default) — существующий flow: get_file → STT
   чат уходит «Этот чек уже учтён — дубль не создаю.»;
 - ответ в MAX — `finance_title` / «Задача создана: ...» (или оба через `; `);
 - в портале — вкладка «Финансы» с таблицей `Тип | Сумма | Валюта | Категория |
-  Контрагент | Дата` и кнопкой удаления строки
+  Контрагент | Дата`, кнопкой редактирования строки
+  (`PATCH /tasks/{task_id}/finance/{item_index}`, частично — поля
+  `FinanceItemUpdate`) и кнопкой удаления
   (`DELETE /tasks/{task_id}/finance/{item_index}`); во вкладке «Задачи»
   финансовые операции не показываются.
 
@@ -213,8 +215,8 @@ else:  # voice (default) — существующий flow: get_file → STT
 | `services/extraction_mapping.py` | `_map_finance`, `_map_task_finance`, `_pluralize_operations` |
 | `services/llm.py` | `_stub_finance`, `_stub_task_finance` (детерминированные модели) |
 | `worker.py` | `_find_duplicate_task`, `MSG_DUPLICATE_FILE`, ветка ответа `task_finance` |
-| `tasks_app/services.py` | `delete_finance_item` (удаление операции, пересчёт/удаление записи) |
-| `static/js/portal.js` | Вкладка «Финансы», удаление строки, фильтрация финансов из «Задач» |
+| `tasks_app/services.py` | `delete_finance_item` (удаление операции, пересчёт/удаление записи), `update_finance_item` (частичное редактирование операции) |
+| `static/js/portal.js` | Вкладка «Финансы», редактирование и удаление строки, фильтрация финансов из «Задач» |
 | `config.py` | `vision_provider` (по умолчанию `stub`), `document_provider` (по умолчанию `auto`) |
 | `deploy/Dockerfile` | `tesseract-ocr`, `tesseract-ocr-rus`, `tesseract-ocr-eng`, `libgl1`, `libglib2.0-0` |
 

@@ -48,9 +48,12 @@
    "https://<домен>/portal/enter?token=..."}`.
 3. Ссылка — JWT HS256 с `purpose="portal_link"`, `sub=user_id`, TTL
    `PORTAL_LINK_EXPIRE_MINUTES` (7 дней). `get_current_user` отклоняет JWT с
-   `purpose`, поэтому ссылка не работает как Bearer для API: страница
-   `/portal/enter` отправляет токен на `POST /auth/portal-link`, получает
-   обычный `access_token` и переходит на `/portal`.
+    `purpose`, поэтому ссылка не работает как Bearer для API: страница
+    `/portal/enter` отправляет токен на `POST /auth/portal-link`, получает
+    обычный `access_token` и переходит на `/portal`. Обмен идемпотентен и
+    защищён мягким лимитом `PORTAL_LINK_RULE` (60/мин на IP клиента из
+    `X-Real-Ip`/`X-Forwarded-For`), поэтому повторное открытие ссылки не
+    вызывает «Ссылка устарела».
 4. Команды: `/start`, `/portal`, `/tasks`, `/about`, `/reset_password`,
    `/delete`, `/stimul`, `/advice`, `/help`. `/tasks` (и callback `tasks`)
    вызывает `_send_tasks`: `list_open_tasks_for_bot` выбирает открытые задачи
@@ -77,9 +80,10 @@
    У `/portal` — одна кнопка-ссылка «Открыть портал». Меню команд «/»
    обновляется через `PATCH /me/commands` (`BOT_COMMANDS` включает `tasks`,
    `about`, `stimul`, `advice`).
-5. Подтверждение удаления (`delete_confirm`) → `accounts.delete_account`:
-   удаляются `tasks`, `voice_messages`, `max_bots` и сам `User` (порядок
-   важен из-за FK `tasks.voice_message_id → voice_messages.id`).
+ 5. Подтверждение удаления (`delete_confirm`) → `accounts.delete_account`:
+    удаляются `kanban_cards`, `tasks`, `voice_messages`, `max_bots` и сам
+    `User` (порядок важен из-за FK `tasks.voice_message_id →
+    voice_messages.id`).
 
 ### Webhook и защита
 
