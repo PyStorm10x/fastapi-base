@@ -13,10 +13,29 @@ async def test_portal_page_served(client):
     assert 'id="advice-dialog"' in html
     assert 'data-tab="overview"' in html
     assert 'data-tab="tasks"' in html
+    assert 'data-tab="kanban"' in html
     assert 'data-tab="finance"' in html
     assert 'data-tab="settings"' in html
     # По умолчанию — дневная тема.
     assert 'stored === "dark" ? "dark" : "light"' in html
+
+
+async def test_kanban_form_avoids_name_id_collision(client):
+    """Скрытое поле не должно называться id.
+
+    Иначе браузер возвращает его в `form.id` вместо строки с id формы,
+    и общий submit-обработчик не находит форму канбана.
+    """
+    html = (await client.get("/portal")).text
+    assert 'id="kanban-form"' in html
+    assert 'name="card_id"' in html
+    start = html.index('id="kanban-form"')
+    end = html.index("</form>", start)
+    assert 'name="id"' not in html[start:end]
+
+    js = (await client.get("/static/js/portal.js")).text
+    assert 'getAttribute("id")' in js
+    assert "form.card_id.value" in js
 
 
 async def test_legacy_portal_tasks_page_served(client):

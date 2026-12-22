@@ -1832,13 +1832,13 @@
     }
     if (card) {
       if (titleEl) titleEl.textContent = "Редактировать карточку";
-      kanbanForm.id.value = card.id;
+      kanbanForm.card_id.value = card.id;
       kanbanForm.title.value = card.title || "";
       kanbanForm.description.value = card.description || "";
       fillKanbanColumnOptions(card.column);
     } else {
       if (titleEl) titleEl.textContent = "Новая карточка";
-      kanbanForm.id.value = "";
+      kanbanForm.card_id.value = "";
       fillKanbanColumnOptions(columnKey || kanbanColumns()[0].key);
     }
     kanbanDialog.showModal();
@@ -1868,7 +1868,7 @@
       }
       return;
     }
-    var id = form.id.value;
+    var id = form.card_id.value;
     var payload = {
       title: title,
       description: form.description.value.trim() || null,
@@ -2562,16 +2562,19 @@
     });
 
     document.addEventListener("submit", function (event) {
-      if (!event.target) return;
-      if (event.target.id === "max-bot-form") {
+      if (!event.target || !event.target.getAttribute) return;
+      // Не event.target.id: если в форме есть поле name="id", браузер
+      // возвращает в form.id сам input, а не строку с id формы.
+      var formId = event.target.getAttribute("id");
+      if (formId === "max-bot-form") {
         submitMaxBotForm(event);
-      } else if (event.target.id === "prompts-form") {
+      } else if (formId === "prompts-form") {
         submitPromptsForm(event);
-      } else if (event.target.id === "finance-form") {
+      } else if (formId === "finance-form") {
         submitFinanceForm(event);
-      } else if (event.target.id === "kanban-form") {
+      } else if (formId === "kanban-form") {
         submitKanbanForm(event);
-      } else if (event.target.id === "kanban-columns-form") {
+      } else if (formId === "kanban-columns-form") {
         submitKanbanColumnsForm(event);
       }
     });

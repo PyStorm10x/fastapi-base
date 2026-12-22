@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/python-3.12-blue" alt="Python 3.12">
   <img src="https://img.shields.io/badge/FastAPI-powered-brightgreen" alt="FastAPI">
   <img src="https://img.shields.io/badge/PostgreSQL-16-blue" alt="PostgreSQL 16">
-  <img src="https://img.shields.io/badge/tests-289%20passed%20%7C%201%20skipped-brightgreen" alt="Tests">
+  <img src="https://img.shields.io/badge/tests-290%20passed%20%7C%201%20skipped-brightgreen" alt="Tests">
   <img src="https://img.shields.io/badge/license-MIT-blue" alt="License MIT">
 </p>
 
@@ -31,7 +31,7 @@
 разные сегменты: отдел продаж, стройка/клининг, производство, ИП с финансовым
 учётом.
 
-FastAPI + SQLAlchemy 2.0 async + Alembic + ARQ + Redis + PostgreSQL, 289 тестов
+FastAPI + SQLAlchemy 2.0 async + Alembic + ARQ + Redis + PostgreSQL, 290 тестов
 (SQLite + PostgreSQL), CI на двух диалектах, деплой в Docker Compose за
 существующим Traefik (TLS).
 
@@ -55,7 +55,7 @@ FastAPI + SQLAlchemy 2.0 async + Alembic + ARQ + Redis + PostgreSQL, 289 тес�
   секреты не в логах и не в API-ответах.
 - 🔁 **Retry с классификацией**: транзиентные (5xx/429/сеть) — 3 попытки
   с backoff; постоянные — сразу failed + `MSG_RETRY`.
-- 🧪 **289 тестов**, CI: `test-sqlite` (ruff + pytest) и `test-postgres`
+- 🧪 **290 тестов**, CI: `test-sqlite` (ruff + pytest) и `test-postgres`
   (PostgreSQL 16 + `TEST_DB_URL`).
 - 🐳 **Docker Compose** (`deploy/`: postgres, redis, api, arq-worker) за
   существующим Traefik с TLS от Let's Encrypt; CI публикует образ в Docker Hub
@@ -205,7 +205,7 @@ Docker Hub → SSH-деплой → Telegram-уведомление. Подро�
 
 ## Тесты и качество
 
-- **289 passed, 1 skipped** (SQLite in-memory и PostgreSQL 16).
+- **290 passed, 1 skipped** (SQLite in-memory и PostgreSQL 16).
 - CI: `test-sqlite` (ruff + pytest) и `test-postgres` (сервисы postgres+redis,
   `TEST_DB_URL`).
 - Покрыто: auth/JWT, CRUD задач, изоляция пользователей, физическое удаление

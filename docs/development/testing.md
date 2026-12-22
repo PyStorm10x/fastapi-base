@@ -118,7 +118,7 @@ await worker.process_voice(ctx, 1)
   `ConnectionManager` с `_FakeWebSocket` — проверка изоляции между
   пользователями.
 
-## Покрытие: 289 passed, 1 skipped (290 тестов)
+## Покрытие: 290 passed, 1 skipped (291 тест)
 
 | Файл | Кол-во | Что покрыто |
 |---|---|---|
@@ -132,7 +132,7 @@ await worker.process_voice(ctx, 1)
 | `tests/test_stt_llm.py` | 12 | Stub детерминирован, `is_retryable`, `FallbackProvider`, `process_voice` (создание задачи и ответ), идемпотентность, `STTUnavailable`, LLM 5xx ×3 → `failed`, `LLMInvalidResponse` → повтор и успех, `GigaChatClient.generate` (промпты + temperature), секреты не в логах, `MaxClient` использует `Authorization` и не `access_token`, сквозной дубль webhook+воркер |
 | `tests/test_worker_events.py` | 6 | `PUBLISH → subscriber → publish_local`, subscriber переживает ошибку Redis, дубликат webhook с существующей задачей не ставит в очередь, Redis недоступен в webhook → всё равно enqueue, graceful shutdown без ошибок, `JsonFormatter` + `request_id` |
 | `tests/test_bot_accounts.py` | 23+ | Общий MAX-бот: проверка секрета (403/404), `bot_started`/`/start` → аккаунт + логин/пароль + кнопка-ссылка + `display_name` из MAX, повторный `/start` без дубля, вход по логину/паролю, `POST /auth/portal-link` (повторный обмен ссылки не блокируется лимитом регистрации, rate limit учитывает `X-Real-Ip` за прокси) и запрет ссылки как Bearer, `/portal/enter`, `/delete` с подтверждением и каскадным удалением, `/reset_password`, `/stimul` и callback `stimul`, `/tasks` и callback `tasks` (сортировка от старых к новым, формат строки), `/about` и callback `about`, кнопка «Задачи» вместо «Аккаунт», текст без регистрации, голосовое → `enqueue_job`, ошибка отправки не роняет webhook, групповой чат игнорируется, `setup_global_bot` (webhook + меню с `tasks`/`about`), выбор общего токена в воркере |
-| `tests/test_portal_ui.py` | 5 | Страницы `/portal`, `/portal/tasks`, `/login`, `/register`, `/portal/enter` (редирект на `/portal#tasks`); статика `/static/css/app.css`, `/static/js/portal.js`, `/static/js/auth.js`; диалог «Дать совет» и дневная тема по умолчанию |
+| `tests/test_portal_ui.py` | 6 | Страницы `/portal`, `/portal/tasks`, `/login`, `/register`, `/portal/enter` (редирект на `/portal#tasks`); статика `/static/css/app.css`, `/static/js/portal.js`, `/static/js/auth.js`; диалог «Дать совет» и дневная тема по умолчанию; защита от коллизии `name="id"` в форме канбана (`name="card_id"`, `getAttribute("id")`) |
 | `tests/conftest.py` | — | Фикстуры (`test_fernet_key` — не тест, а autouse-фикстура) |
 
 ## Как добавить новый тест
